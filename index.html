@@ -879,46 +879,80 @@ function aplicarTema() {
 }
 const colorTipo = t => CFG.colores[t] || TIPOS[t].color;
 
-/* ================= sistemas de coordenadas (MAGNA-SIRGAS / GRS80) ================= */
+/* ================= sistemas de coordenadas de Colombia ================= */
+const ELL = {a: 6378137, f: 1 / 298.257222101};               // GRS80 (MAGNA-SIRGAS)
+const INTL = {a: 6378388, f: 1 / 297};                         // Internacional 1924 (Datum Bogotá)
+[ELL, INTL].forEach(e => { e.e2 = e.f * (2 - e.f); e.ep2 = e.e2 / (1 - e.e2); });
+const LAT_M = 4.596200416666666, LAT_B = 4.599047222222222;
 const CRS = {
-  WGS84: {n: 'Geográficas WGS84 (lat, lon)', geo: true},
-  CTM12: {n: 'MAGNA-SIRGAS Origen Nacional (CTM12)', lat0: 4, lon0: -73, k0: 0.9992, fe: 5000000, fn: 2000000},
-  BOG: {n: 'MAGNA Colombia Bogotá', lat0: 4.596200416666666, lon0: -74.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
-  OESTE: {n: 'MAGNA Colombia Oeste', lat0: 4.596200416666666, lon0: -77.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
-  OESTE2: {n: 'MAGNA Colombia Oeste-Oeste', lat0: 4.596200416666666, lon0: -80.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
-  ESTEC: {n: 'MAGNA Colombia Este Central', lat0: 4.596200416666666, lon0: -71.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
-  ESTE: {n: 'MAGNA Colombia Este Este', lat0: 4.596200416666666, lon0: -68.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
-  UTM17: {n: 'UTM 17N', lat0: 0, lon0: -81, k0: 0.9996, fe: 500000, fn: 0},
-  UTM18: {n: 'UTM 18N', lat0: 0, lon0: -75, k0: 0.9996, fe: 500000, fn: 0},
-  UTM19: {n: 'UTM 19N', lat0: 0, lon0: -69, k0: 0.9996, fe: 500000, fn: 0},
+  CTM12: {n: 'MAGNA-SIRGAS Origen Nacional (CTM12)', g: 'Nacional (oficial)', lat0: 4, lon0: -73, k0: 0.9992, fe: 5000000, fn: 2000000},
+  OESTE2: {n: 'MAGNA Colombia Oeste-Oeste', g: 'MAGNA-SIRGAS orígenes locales', lat0: LAT_M, lon0: -80.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
+  OESTE: {n: 'MAGNA Colombia Oeste', g: 'MAGNA-SIRGAS orígenes locales', lat0: LAT_M, lon0: -77.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
+  BOG: {n: 'MAGNA Colombia Bogotá', g: 'MAGNA-SIRGAS orígenes locales', lat0: LAT_M, lon0: -74.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
+  ESTEC: {n: 'MAGNA Colombia Este Central', g: 'MAGNA-SIRGAS orígenes locales', lat0: LAT_M, lon0: -71.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
+  ESTE: {n: 'MAGNA Colombia Este Este', g: 'MAGNA-SIRGAS orígenes locales', lat0: LAT_M, lon0: -68.07750791666666, k0: 1, fe: 1000000, fn: 1000000},
+  B_OESTE2: {n: 'Datum Bogotá 1975 · Oeste-Oeste', g: 'Datum Bogotá (antiguo)', lat0: LAT_B, lon0: -80.08091666666667, k0: 1, fe: 1000000, fn: 1000000, bog: 1},
+  B_OESTE: {n: 'Datum Bogotá 1975 · Oeste', g: 'Datum Bogotá (antiguo)', lat0: LAT_B, lon0: -77.08091666666667, k0: 1, fe: 1000000, fn: 1000000, bog: 1},
+  B_BOG: {n: 'Datum Bogotá 1975 · Bogotá', g: 'Datum Bogotá (antiguo)', lat0: LAT_B, lon0: -74.08091666666667, k0: 1, fe: 1000000, fn: 1000000, bog: 1},
+  B_ESTEC: {n: 'Datum Bogotá 1975 · Este Central', g: 'Datum Bogotá (antiguo)', lat0: LAT_B, lon0: -71.08091666666667, k0: 1, fe: 1000000, fn: 1000000, bog: 1},
+  B_ESTE: {n: 'Datum Bogotá 1975 · Este Este', g: 'Datum Bogotá (antiguo)', lat0: LAT_B, lon0: -68.08091666666667, k0: 1, fe: 1000000, fn: 1000000, bog: 1},
+  UTM17: {n: 'WGS84 / UTM zona 17N', g: 'UTM (WGS84)', lat0: 0, lon0: -81, k0: 0.9996, fe: 500000, fn: 0},
+  UTM18: {n: 'WGS84 / UTM zona 18N', g: 'UTM (WGS84)', lat0: 0, lon0: -75, k0: 0.9996, fe: 500000, fn: 0},
+  UTM19: {n: 'WGS84 / UTM zona 19N', g: 'UTM (WGS84)', lat0: 0, lon0: -69, k0: 0.9996, fe: 500000, fn: 0},
+  WGS84: {n: 'Geográficas WGS84 / MAGNA (lat, lon)', g: 'Geográficas', geo: true},
 };
-const ELL = {a: 6378137, f: 1 / 298.257222101};
-ELL.e2 = ELL.f * (2 - ELL.f); ELL.ep2 = ELL.e2 / (1 - ELL.e2);
-function mArc(phi) { const e2 = ELL.e2, e4 = e2 * e2, e6 = e4 * e2;
-  return ELL.a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * phi - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * phi) + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * phi) - (35 * e6 / 3072) * Math.sin(6 * phi)); }
+function mArc(phi, E) { const e2 = E.e2, e4 = e2 * e2, e6 = e4 * e2;
+  return E.a * ((1 - e2 / 4 - 3 * e4 / 64 - 5 * e6 / 256) * phi - (3 * e2 / 8 + 3 * e4 / 32 + 45 * e6 / 1024) * Math.sin(2 * phi) + (15 * e4 / 256 + 45 * e6 / 1024) * Math.sin(4 * phi) - (35 * e6 / 3072) * Math.sin(6 * phi)); }
 function geo2tm(lat, lon, c) {
-  const r = Math.PI / 180, phi = lat * r, lam = (lon - c.lon0) * r, e2 = ELL.e2, ep2 = ELL.ep2;
-  const N = ELL.a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2), T = Math.tan(phi) ** 2, C = ep2 * Math.cos(phi) ** 2, A = lam * Math.cos(phi);
-  const M = mArc(phi), M0 = mArc(c.lat0 * r);
+  const E = c.bog ? INTL : ELL; if (c.bog) [lat, lon] = wgsABog(lat, lon);
+  const r = Math.PI / 180, phi = lat * r, lam = (lon - c.lon0) * r, e2 = E.e2, ep2 = E.ep2;
+  const N = E.a / Math.sqrt(1 - e2 * Math.sin(phi) ** 2), T = Math.tan(phi) ** 2, C = ep2 * Math.cos(phi) ** 2, A = lam * Math.cos(phi);
+  const M = mArc(phi, E), M0 = mArc(c.lat0 * r, E);
   const x = c.k0 * N * (A + (1 - T + C) * A ** 3 / 6 + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * A ** 5 / 120);
   const y = c.k0 * (M - M0 + N * Math.tan(phi) * (A * A / 2 + (5 - T + 9 * C + 4 * C * C) * A ** 4 / 24 + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * A ** 6 / 720));
   return [x + c.fe, y + c.fn];
 }
-function tm2geo(E, N, c) {
-  const r = Math.PI / 180, e2 = ELL.e2, ep2 = ELL.ep2, a = ELL.a;
-  const M = mArc(c.lat0 * r) + (N - c.fn) / c.k0, mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256));
+function tm2geo(Ee, Nn, c) {
+  const E = c.bog ? INTL : ELL, r = Math.PI / 180, e2 = E.e2, ep2 = E.ep2, a = E.a;
+  const M = mArc(c.lat0 * r, E) + (Nn - c.fn) / c.k0, mu = M / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * e2 ** 3 / 256));
   const e1 = (1 - Math.sqrt(1 - e2)) / (1 + Math.sqrt(1 - e2));
   const p1 = mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * e1 ** 4 / 32) * Math.sin(4 * mu) + (151 * e1 ** 3 / 96) * Math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * Math.sin(8 * mu);
-  const C1 = ep2 * Math.cos(p1) ** 2, T1 = Math.tan(p1) ** 2, N1 = a / Math.sqrt(1 - e2 * Math.sin(p1) ** 2), R1 = a * (1 - e2) / (1 - e2 * Math.sin(p1) ** 2) ** 1.5, D = (E - c.fe) / (N1 * c.k0);
+  const C1 = ep2 * Math.cos(p1) ** 2, T1 = Math.tan(p1) ** 2, N1 = a / Math.sqrt(1 - e2 * Math.sin(p1) ** 2), R1 = a * (1 - e2) / (1 - e2 * Math.sin(p1) ** 2) ** 1.5, D = (Ee - c.fe) / (N1 * c.k0);
   const lat = p1 - (N1 * Math.tan(p1) / R1) * (D * D / 2 - (5 + 3 * T1 + 10 * C1 - 4 * C1 * C1 - 9 * ep2) * D ** 4 / 24 + (61 + 90 * T1 + 298 * C1 + 45 * T1 * T1 - 252 * ep2 - 3 * C1 * C1) * D ** 6 / 720);
   const lon = (D - (1 + 2 * T1 + C1) * D ** 3 / 6 + (5 - 2 * C1 + 28 * T1 - 3 * C1 * C1 + 8 * ep2 + 24 * T1 * T1) * D ** 5 / 120) / Math.cos(p1);
-  return [lat / r, c.lon0 + lon / r];
+  let out = [lat / r, c.lon0 + lon / r]; if (c.bog) out = bogAWgs(...out); return out;
 }
+/* Datum Bogotá 1975 ↔ WGS84/MAGNA: parámetros regionales del IGAC (EPSG, precisión ~1 m);
+   fuera de esas regiones, el parámetro nacional de 3 valores (~10 m). Convención coordinate frame. */
+const DBOG = [ // [oeste, sur, este, norte, tx, ty, tz, rx", ry", rz", s ppm]
+  [-73, 4.75, -72.25, 5.68, 304.5, 306.5, -318.1, 0, 0, 0, 0],
+  [-73, 9.8, -71.06, 12.52, -806.413, -263.5, -622.671, 12.4142185637707, -2.99084175323096, -39.0346863906349, -20.81616],
+  [-76.08, 9.39, -73, 11.59, 100.783, 187.382, -47, -9.22383004903209, 2.42380329967319, -8.30827832824698, -13.56561],
+  [-77.48, 8, -74.39, 9.4, 336.026, 348.565, 252.978, -17.2412894390071, -6.30649282215535, 1.56204977191825, -5.771909],
+  [-74.4, 5, -71.99, 9.4, 963.273, 486.386, 190.997, -16.4850360280866, -1.66882584284416, 21.6928490465265, -13.89914],
+  [-77.92, 5, -74.39, 8.01, -90.29, 247.559, -21.989, -8.69688534851263, -4.18803362841004, -12.8082668496251, 2.181658],
+  [-77.68, 3, -74.39, 5.01, -0.562, 244.299, -456.938, 6.8668709851194, -8.25267346177889, -9.2967797230575, 3.74656],
+  [-79.1, -1.13, -74, 3.01, -305.356, 222.004, -30.023, -9.69049385992583, 1.03196819622539, -19.7573941768278, 6.325747],
+  [-74.4, -4.23, -66.87, 7.1, 221.899, 274.136, -397.554, 2.80844591036278, -0.44850858891268, -2.81017234679107, -2.199943],
+  [-79.1, -4.23, -66.87, 13.68, 307, 304, -318, 0, 0, 0, 0],
+];
+const parBog = (lat, lon) => DBOG.find(p => lon >= p[0] && lon <= p[2] && lat >= p[1] && lat <= p[3]) || DBOG[DBOG.length - 1];
+function aEcef(lat, lon, E) { const r = Math.PI / 180, s = Math.sin(lat * r), N = E.a / Math.sqrt(1 - E.e2 * s * s); return [N * Math.cos(lat * r) * Math.cos(lon * r), N * Math.cos(lat * r) * Math.sin(lon * r), N * (1 - E.e2) * s]; }
+function deEcef(x, y, z, E) { const p = Math.hypot(x, y); let lat = Math.atan2(z, p * (1 - E.e2)); for (let i = 0; i < 8; i++) { const s = Math.sin(lat), N = E.a / Math.sqrt(1 - E.e2 * s * s); lat = Math.atan2(z + E.e2 * N * s, p); } return [lat * 180 / Math.PI, Math.atan2(y, x) * 180 / Math.PI]; }
+function helm(P, X) { const k = Math.PI / 180 / 3600, rx = P[7] * k, ry = P[8] * k, rz = P[9] * k, m = 1 + P[10] * 1e-6;
+  return [P[4] + m * (X[0] + rz * X[1] - ry * X[2]), P[5] + m * (-rz * X[0] + X[1] + rx * X[2]), P[6] + m * (ry * X[0] - rx * X[1] + X[2])]; }
+function helmInv(P, Y) { let X = [Y[0] - P[4], Y[1] - P[5], Y[2] - P[6]]; for (let i = 0; i < 4; i++) { const f = helm(P, X); X = [X[0] + Y[0] - f[0], X[1] + Y[1] - f[1], X[2] + Y[2] - f[2]]; } return X; }
+function bogAWgs(lat, lon) { return deEcef(...helm(parBog(lat, lon), aEcef(lat, lon, INTL)), ELL); }
+function wgsABog(lat, lon) { return deEcef(...helmInv(parBog(lat, lon), aEcef(lat, lon, ELL)), INTL); }
+/* origen local recomendado según la longitud (franjas de 3° alrededor de cada meridiano) */
+function origenSugerido(lon) { return lon < -78.5775 ? 'OESTE2' : lon < -75.5775 ? 'OESTE' : lon < -72.5775 ? 'BOG' : lon < -69.5775 ? 'ESTEC' : 'ESTE'; }
+function utmSugerida(lon) { return lon < -78 ? 'UTM17' : lon < -72 ? 'UTM18' : 'UTM19'; }
 function aProy(lat, lon, k) { const c = CRS[k || PROY.crs]; return c.geo ? [lon, lat] : geo2tm(lat, lon, c); }
 function aGeo(x, y, k) { const c = CRS[k]; return c.geo ? [y, x] : tm2geo(x, y, c); }
 function crsDePrj(t) {
   t = (t || '').toUpperCase();
   if (/CTM12|ORIGEN.?NACIONAL|ORIGEN_NACIONAL|9377/.test(t)) return 'CTM12';
+  if (/1975|D_BOGOTA|DATUM_BOGOTA|GCS_BOGOTA"|BOGOTA_19/.test(t) && !/MAGNA/.test(t)) { const z = /OESTE.?OESTE|OESTE_OESTE|WEST_WEST/.test(t) ? 'OESTE2' : /ESTE.?CENTRAL|EAST_CENTRAL/.test(t) ? 'ESTEC' : /ESTE.?ESTE|EAST_EAST/.test(t) ? 'ESTE' : /OESTE|WEST/.test(t) ? 'OESTE' : 'BOG'; return 'B_' + z; }
   if (/OESTE.?OESTE|OESTE_OESTE/.test(t)) return 'OESTE2';
   if (/ESTE.?CENTRAL|ESTE_CENTRAL/.test(t)) return 'ESTEC';
   if (/ESTE.?ESTE|ESTE_ESTE/.test(t)) return 'ESTE';
@@ -929,6 +963,17 @@ function crsDePrj(t) {
   if (/UTM.*19N|ZONE_19N/.test(t)) return 'UTM19';
   if (/GEOGCS/.test(t) && !/PROJCS/.test(t)) return 'WGS84';
   return null;
+}
+function crsChips(sel, id, sinGeo) {
+  const grupos = {}; Object.entries(CRS).forEach(([k, c]) => { if (sinGeo && c.geo) return; (grupos[c.g] = grupos[c.g] || []).push([k, c]); });
+  return `<div id="${id}">${Object.entries(grupos).map(([g, cs]) => `<span class="lbl">${esc(g)}</span><div class="chips">${cs.map(([k, c]) => `<button class="chip ${k === sel ? 'on' : ''}" data-k="${k}">${esc(c.n.replace(/^Datum Bogotá 1975 · /, ''))}</button>`).join('')}</div>`).join('')}</div>`;
+}
+function enlazarCrs(id, cb) { $('#' + id).onclick = e => { const b = e.target.closest('.chip'); if (!b) return; $('#' + id).querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); cb(b.dataset.k); }; }
+function sugerenciaHtml() {
+  if (!GPS.pos) return '<p class="muted" style="margin:6px 0 0">Activa el GPS para recomendarte el origen según tu ubicación.</p>';
+  const o = origenSugerido(GPS.pos.lon), u = utmSugerida(GPS.pos.lon);
+  return `<div style="background:var(--bg);border-radius:10px;padding:10px;margin-top:8px"><b>Según tu ubicación</b> (${nf(GPS.pos.lat, 4)}, ${nf(GPS.pos.lon, 4)}):<br>· Nacional: <b>${CRS.CTM12.n}</b><br>· Origen local MAGNA: <b>${CRS[o].n}</b><br>· Planos antiguos: <b>${CRS['B_' + o].n}</b><br>· UTM: <b>${CRS[u].n}</b>
+    <div class="bar" style="margin-top:8px"><button class="btn sm alt" data-usar="CTM12">Usar CTM12</button><button class="btn sm ghost" data-usar="${o}">Usar ${CRS[o].n.replace('MAGNA Colombia ', 'origen ')}</button></div></div>`;
 }
 function adivinarCrs(x, y) {
   if (Math.abs(x) <= 180 && Math.abs(y) <= 90) return 'WGS84';
@@ -1060,9 +1105,9 @@ async function preguntarCrs(nombre, sugerido) {
   return new Promise(ok => {
     abrirSheet(`<div class="hd"><h2>Sistema de coordenadas</h2></div>
       <p class="muted">¿En qué sistema están las coordenadas de <b>${esc(nombre)}</b>?</p>
-      <div class="chips" id="crsCh">${Object.entries(CRS).filter(([k]) => k !== 'WGS84').map(([k, c]) => `<button class="chip ${k === sugerido ? 'on' : ''}" data-k="${k}">${esc(c.n)}</button>`).join('')}</div>
+      ${crsChips(sugerido, 'crsCh', true)}
       <div class="bar" style="margin-top:16px"><button class="btn" id="crsOk">Usar este</button></div>`);
-    let sel = sugerido; $('#crsCh').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; sel = b.dataset.k; $('#crsCh').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); };
+    let sel = sugerido; enlazarCrs('crsCh', k => sel = k);
     $('#crsOk').onclick = () => { if (!sel) return toast('Escoge un sistema'); cerrarSheet(); ok(sel); };
   });
 }
@@ -1662,12 +1707,13 @@ function ajProyecto() {
     <span class="lbl" style="margin-top:0">Nombre</span><input class="f" id="pNom" value="${esc(PROY.nombre)}">
     <span class="lbl">Contrato / número</span><input class="f" id="pCon" value="${esc(PROY.contrato || '')}">
     <span class="lbl">Ubicación (municipio, departamento)</span><input class="f" id="pUbi" value="${esc(PROY.ubicacion || '')}"></div>
-    <div class="card"><b>Sistema de coordenadas</b><p class="muted" style="margin:4px 0 8px">Se usa para mostrar coordenadas, en informes y Excel, y como sugerencia al subir DXF o shapefiles.</p>
-    <div class="chips" id="pCrs">${Object.entries(CRS).map(([k, c]) => `<button class="chip ${k === PROY.crs ? 'on' : ''}" data-k="${k}">${esc(c.n)}</button>`).join('')}</div></div>
+    <div class="card"><b>Sistema de coordenadas</b><p class="muted" style="margin:4px 0 0">Se usa para mostrar coordenadas, en informes y Excel, y como sugerencia al subir DXF o shapefiles. Debe ser el mismo de los planos del proyecto.</p>
+    <div id="pSug">${sugerenciaHtml()}</div>${crsChips(PROY.crs, 'pCrs')}</div>
     <div class="card"><b>Prefijos de código</b><div class="cols" style="margin-top:6px">${Object.entries(TIPOS).map(([k, t]) => `<div><span class="lbl">${t.n}</span><input class="f" data-pre="${k}" value="${esc(PROY.prefijos?.[k] || t.pre)}"></div>`).join('')}</div></div>
     <div class="bar"><button class="btn" id="pOk" style="flex:1">Guardar</button><button class="btn ghost" onclick="panelProyectos()">Cambiar de proyecto</button></div>
     ${PROYS.length > 1 ? '<button class="btn bad sm" id="pDel" style="margin-top:16px">Borrar este proyecto</button>' : ''}`);
-  let crs = PROY.crs; $('#pCrs').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; crs = b.dataset.k; $('#pCrs').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); };
+  let crs = PROY.crs; enlazarCrs('pCrs', k => crs = k);
+  $('#pSug').onclick = e => { const b = e.target.closest('[data-usar]'); if (!b) return; crs = b.dataset.usar; $('#pCrs').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x.dataset.k === crs)); toast('Escogido: ' + CRS[crs].n + '. Toca Guardar.'); };
   $('#pOk').onclick = async () => { Object.assign(PROY, {nombre: $('#pNom').value.trim() || PROY.nombre, contrato: $('#pCon').value.trim(), ubicacion: $('#pUbi').value.trim(), crs, prefijos: Object.fromEntries([...document.querySelectorAll('[data-pre]')].map(i => [i.dataset.pre, i.value.trim() || TIPOS[i.dataset.pre].pre]))}); await guardarProys(); aplicarTema(); cerrarSheet(); vistaAjustes(); toast('Proyecto guardado'); };
   if ($('#pDel')) $('#pDel').onclick = async () => { if (!(await confirmar(`¿Borrar "${PROY.nombre}" con todos sus registros, fotos y capas?`, 'Borrar todo'))) return ajProyecto();
     for (const r of (await DB.all('records')).filter(r => r.proj === PROY.id)) { for (const f of r.fotos) await DB.del('photos', f); await DB.del('records', r.id); }
@@ -1754,7 +1800,7 @@ async function iniciar() {
   document.addEventListener('gps', () => { if (ED && $('#eGps') && ED.lat == null && GPS.pos && ED.nuevo) { Object.assign(ED, {lat: GPS.pos.lat, lon: GPS.pos.lon, acc: GPS.pos.acc}); pintarGpsForm(); } });
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
 }
-const VERSION_APP = '1.1 · 5-dic-2026';
+const VERSION_APP = '1.2 · 5-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
