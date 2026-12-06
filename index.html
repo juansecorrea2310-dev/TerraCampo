@@ -761,6 +761,7 @@ input.f:focus,select.f:focus,textarea.f:focus{outline:2px solid var(--pri);borde
 .colorrow input{width:48px;height:38px;border:0;background:none}
 .leaflet-popup-content{font:14px system-ui,Arial,sans-serif}
 .leaflet-popup-content button{margin-top:6px;border:0;border-radius:8px;background:var(--pri);color:#fff;padding:8px 12px;font-weight:700}
+.uniLbl{background:rgba(0,0,0,.65);color:#fff;border:0;box-shadow:none;font:700 11px system-ui,Arial;padding:2px 5px}.uniLbl::before{display:none}
 .empty{text-align:center;color:var(--soft);padding:40px 16px}
 </style>
 </head>
@@ -1169,6 +1170,7 @@ function iniciarMapa() {
   $('#mGps').onclick = () => { GPS.seguir = !GPS.seguir; $('#mGps').classList.toggle('on', GPS.seguir); if (GPS.seguir && GPS.pos) MAP.setView([GPS.pos.lat, GPS.pos.lon], Math.max(MAP.getZoom(), 17)); if (GPS.seguir && !GPS.pos) toast('Buscando señal GPS…'); };
   $('#mAll').onclick = verTodo;
   $('#mCapas').onclick = panelCapas;
+  MAP.on('zoomend', () => etiquetasUni());
   MAP.on('dragstart', () => { if (GPS.seguir) { GPS.seguir = false; $('#mGps').classList.remove('on'); } });
   iniciarGps();
 }
@@ -1219,9 +1221,10 @@ function actualizarDentro() {
       const nm = f.properties.nombre || g._capa.nombre;
       if (ins) dentro.push({nm, d: dmin, capa: g._capa.nombre}); else if (!cerca || dmin < cerca.d) cerca = {nm, d: dmin, capa: g._capa.nombre};
     } }
+  const un = uniEn(lat, lon); if (un) { b.style.display = 'block'; b.className = 'in'; const e = estadoUni(un); b.innerHTML = `<b>En ${esc(un.codigo)}${un.nombre ? ' · ' + esc(un.nombre) : ''}</b> <span class="tag" style="background:${EST[e][0]};color:#fff">${EST[e][1]}</span><br><a href="#" onclick="fichaUni('${un.id}');return false">Abrir ficha</a> · GPS ±${nf(GPS.pos.acc, 0)} m`; return; }
   if (!dentro.length && !cerca) { b.style.display = 'none'; return; }
   b.style.display = 'block';
-  if (dentro.length) { b.className = 'in'; b.innerHTML = `<b>Dentro de: ${esc(dentro.map(d => d.nm).join(', '))}</b><br>A ${fDist(Math.min(...dentro.map(d => d.d)))} del borde · GPS ±${nf(GPS.pos.acc, 0)} m`; }
+  if (dentro.length) { b.className = 'in'; b.innerHTML = `<b>Dentro de: ${esc([...new Set(dentro.map(d => d.nm))].join(', '))}</b><br>A ${fDist(Math.min(...dentro.map(d => d.d)))} del borde · GPS ±${nf(GPS.pos.acc, 0)} m`; }
   else { b.className = 'out'; b.innerHTML = `<b>Fuera de los polígonos</b><br>Más cercano: ${esc(cerca.nm)} a ${fDist(cerca.d)} · GPS ±${nf(GPS.pos.acc, 0)} m`; }
 }
 /* --- ir a un punto --- */
@@ -1259,7 +1262,7 @@ async function panelCapas() {
       <input type="checkbox" ${l.visible ? 'checked' : ''} data-a="vis" aria-label="Mostrar" style="width:22px;height:22px">
       <input type="color" value="${l.color}" data-a="col" aria-label="Color">
       <div class="nm">${esc(l.nombre)}<br><small class="muted">${l.src || ''} · ${l.fc.features.length} elementos</small></div>
-      <button class="btn sm ghost" data-a="zoom">Ver</button><button class="btn sm bad" data-a="del" aria-label="Borrar">×</button></div>`).join('') : '<p class="empty">Aún no hay capas en este proyecto.</p>'}</div>
+      ${l.fc.features.some(f => f.geometry.type === 'Polygon' || f.geometry.type === 'LineString') ? '<button class="btn sm alt" data-a="seg" title="Usar como unidades de seguimiento">Seguimiento</button>' : ''}<button class="btn sm ghost" data-a="zoom">Ver</button><button class="btn sm bad" data-a="del" aria-label="Borrar">×</button></div>`).join('') : '<p class="empty">Aún no hay capas en este proyecto.</p>'}</div>
     <div class="row" style="margin-top:14px"><label class="muted" style="flex:3">Registros de campo en el mapa</label><input type="checkbox" id="chkRec" ${MAP.hasLayer(RECL) ? 'checked' : ''} style="width:22px;height:22px;flex:none"></div>`);
   $('#chkRec').onchange = e => e.target.checked ? RECL.addTo(MAP) : MAP.removeLayer(RECL);
   $('#sheetIn').querySelectorAll('.lyr').forEach(row => {
@@ -1267,6 +1270,7 @@ async function panelCapas() {
     row.querySelector('[data-a=vis]').onchange = async e => { const l = await get(); l.visible = e.target.checked; await DB.put('layers', l); e.target.checked ? LG[id].addTo(MAP) : MAP.removeLayer(LG[id]); actualizarDentro(); };
     row.querySelector('[data-a=col]').onchange = async e => { const l = await get(); l.color = e.target.value; l.porElemento = false; await DB.put('layers', l); await pintarCapas(); };
     row.querySelector('[data-a=zoom]').onclick = () => { cerrarSheet(); vista('mapa'); const b = LG[id].getBounds(); if (b.isValid()) MAP.fitBounds(b, {padding: [30, 30]}); };
+    const sg = row.querySelector('[data-a=seg]'); if (sg) sg.onclick = () => crearUnidades(id);
     row.querySelector('[data-a=del]').onclick = async () => { if (!(await confirmar('¿Quitar esta capa del proyecto?'))) return; await DB.del('layers', id); await pintarCapas(); panelCapas(); };
   });
 }
@@ -1334,9 +1338,10 @@ function elegirTipo() {
     <div class="list">${Object.entries(TIPOS).map(([k, t]) => `<button class="it" style="width:100%;text-align:left" onclick="nuevoRegistro('${k}')"><span class="dot" style="background:${colorTipo(k)};width:18px;height:18px"></span><span class="tx"><b>${t.n}</b><small>${esc(DESC[k] || t.desc || (t.campos || []).map(c => c.l).slice(0, 4).join(', ') || 'Tipo de registro propio')}</small></span></button>`).join('')}</div>
     <button class="btn ghost" style="width:100%" onclick="editorTipo()">+ Crear un tipo de registro nuevo</button>`);
 }
-async function nuevoRegistro(tipo) {
+async function nuevoRegistro(tipo, uniId) {
   ED = {id: uid(), proj: PROY.id, tipo, codigo: await siguienteCodigo(tipo), fecha: Date.now(), autor: CFG.usuario || '', d: {}, fotos: [], nuevo: true};
   if (GPS.pos) Object.assign(ED, {lat: GPS.pos.lat, lon: GPS.pos.lon, acc: GPS.pos.acc});
+  if (uniId) { ED.uni = uniId; ED._volver = uniId; } else { const u = uniEn(ED.lat, ED.lon); if (u) ED.uni = u.id; }
   formulario();
 }
 async function abrirRegistro(id) { const r = await DB.get('records', id); if (!r) return; ED = structuredClone(r); MAP.closePopup(); formulario(); }
@@ -1367,6 +1372,7 @@ async function formulario() {
     <div class="card">
       <div class="row"><div><span class="lbl" style="margin-top:0">Código</span><input class="f" id="eCod" value="${esc(ED.codigo)}"></div><div><span class="lbl" style="margin-top:0">Registró</span><input class="f" id="eAut" value="${esc(ED.autor)}" placeholder="Tu nombre"></div></div>
       <span class="lbl">Fecha y hora</span><input class="f" type="datetime-local" id="eFec" value="${isoDia(ED.fecha)}T${fHora(ED.fecha)}">
+      ${UNI && UNI.items.length ? `<span class="lbl">${esc(UNI.cfg.nombre)}</span><select class="f" id="eUni"><option value="">— Ninguna —</option>${UNI.items.map(u => `<option value="${u.id}" ${ED.uni === u.id ? 'selected' : ''}>${esc(u.codigo)}${u.nombre ? ' · ' + esc(u.nombre) : ''}</option>`).join('')}</select>` : ''}
       <span class="lbl">Ubicación</span><div class="gps"><div class="v" id="eGps"></div><button class="btn sm alt" id="eTomar">Tomar GPS</button><button class="btn sm ghost" id="eMapa">Ver en mapa</button></div>
     </div>
     <div class="card" id="eCampos">${fs.map(campoHtml).join('')}</div>
@@ -1376,7 +1382,7 @@ async function formulario() {
       <div class="bar" style="margin-top:10px"><button class="btn alt sm" onclick="$('#filePhoto').click()">Tomar foto</button><button class="btn ghost sm" onclick="$('#filePhotoG').click()">De la galería</button></div></div>
     <div class="bar"><button class="btn" id="eGuardar" style="flex:1">Guardar</button>${ED.nuevo ? '' : '<button class="btn bad" id="eBorrar">Borrar</button>'}</div>`);
   pintarGpsForm();
-  $('#eTomar').onclick = () => { if (!GPS.pos) return toast('Aún no hay señal GPS'); Object.assign(ED, {lat: GPS.pos.lat, lon: GPS.pos.lon, acc: GPS.pos.acc}); pintarGpsForm(); toast('Ubicación tomada ±' + nf(GPS.pos.acc, 0) + ' m'); };
+  $('#eTomar').onclick = () => { if (!GPS.pos) return toast('Aún no hay señal GPS'); Object.assign(ED, {lat: GPS.pos.lat, lon: GPS.pos.lon, acc: GPS.pos.acc}); pintarGpsForm(); { const u = uniEn(ED.lat, ED.lon); if (u && $('#eUni') && !$('#eUni').value) { $('#eUni').value = u.id; } } toast('Ubicación tomada ±' + nf(GPS.pos.acc, 0) + ' m'); };
   $('#eMapa').onclick = () => { if (ED.lat == null) return toast('Este registro no tiene ubicación'); guardarBorrador(); cerrarSheet(); vista('mapa'); MAP.setView([ED.lat, ED.lon], 19); };
   enlazarCampos();
   $('#ePh').onclick = async e => { const b = e.target.closest('[data-f]');
@@ -1389,7 +1395,7 @@ async function formulario() {
 function phHtml(p) { return `<div class="phw" data-id="${p.id}"><div class="ph"><img src="${URL.createObjectURL(p.blob)}" alt=""><button class="x" data-f="${p.id}" aria-label="Quitar foto">×</button></div><div class="cap ${p.desc ? '' : 'muted'}">${esc(p.desc || 'Sin descripción')}</div></div>`; }
 function guardarBorrador() { leerCabecera(); }
 function pintarGpsForm() { const g = $('#eGps'); if (!g) return; if (ED.lat == null) { g.innerHTML = '<span class="muted">Sin ubicación</span>'; return; } const [x, y] = aProy(ED.lat, ED.lon); const geo = CRS[PROY.crs].geo; g.innerHTML = geo ? `${nf(ED.lat, 7)}, ${nf(ED.lon, 7)}` : `E ${nfm(x)} · N ${nfm(y)}<br><small class="muted">${nf(ED.lat, 6)}, ${nf(ED.lon, 6)} · ±${nf(ED.acc, 0)} m</small>`; }
-function leerCabecera() { ED.codigo = $('#eCod').value.trim() || ED.codigo; ED.autor = $('#eAut').value.trim(); const f = $('#eFec').value; if (f) ED.fecha = new Date(f).getTime(); }
+function leerCabecera() { if ($('#eUni')) ED.uni = $('#eUni').value || null; ED.codigo = $('#eCod').value.trim() || ED.codigo; ED.autor = $('#eAut').value.trim(); const f = $('#eFec').value; if (f) ED.fecha = new Date(f).getTime(); }
 function enlazarCampos() {
   const box = $('#eCampos');
   box.querySelectorAll('.chips[data-k]').forEach(ch => ch.onclick = async e => { const b = e.target.closest('.chip'); if (!b) return; const k = ch.dataset.k, multi = ch.dataset.t === 'multi';
@@ -1414,8 +1420,8 @@ async function guardarRegistro() {
   if (ED.tipo === 'pozo' && !ED.d.resultado) return toast('Marca si el pozo fue positivo o negativo');
   if (ED.tipo === 'ambiental' && !ED.d.ficha) return toast('Escoge la ficha del PMA');
   if (CFG.usuario !== ED.autor && ED.autor && !CFG.usuario) { CFG.usuario = ED.autor; guardarCfg(); }
-  const r = structuredClone(ED); delete r.nuevo; r.mod = Date.now(); await DB.put('records', r); await limpiarFotos();
-  cerrarSheet(); ED = null; await refrescar(); toast('Registro ' + r.codigo + ' guardado');
+  const volver = ED._volver; const r = structuredClone(ED); delete r.nuevo; delete r._volver; r.mod = Date.now(); await DB.put('records', r); await limpiarFotos(); await marcarPorRegistro(r);
+  cerrarSheet(); ED = null; await refrescar(); toast('Registro ' + r.codigo + ' guardado'); if (volver) fichaUni(volver);
 }
 /* fotos que ya no pertenecen a ningún registro guardado (quitadas o de registros cancelados) */
 async function limpiarFotos() { try { const usadas = new Set((await DB.all('records')).flatMap(r => r.fotos)), enEd = new Set(ED ? ED.fotos : []);
@@ -1437,20 +1443,24 @@ async function agregarFotos(files) {
 }
 
 /* ================= lista de registros ================= */
-let FILT = {tipo: 'todos', q: ''};
+let FILT = {tipo: 'todos', q: '', modo: 'reg'};
 async function vistaRegistros() {
   const rs = (await DB.all('records')).filter(r => r.proj === PROY.id).sort((a, b) => b.fecha - a.fecha);
   const cnt = t => rs.filter(r => r.tipo === t).length;
   const vis = rs.filter(r => (FILT.tipo === 'todos' || r.tipo === FILT.tipo) && (!FILT.q || (r.codigo + ' ' + (r.autor || '') + ' ' + JSON.stringify(r.d)).toLowerCase().includes(FILT.q.toLowerCase())));
   let dia = '';
-  $('#regPad').innerHTML = `<h2>Registros</h2>
+  if (UNI && UNI.items.length && FILT.modo === 'uni') { $('#regPad').innerHTML = `<h2>Registros</h2>${segRU()}` + await vistaUnidades(); enlazarSegRU(); return; }
+  $('#regPad').innerHTML = `<h2>Registros</h2>${UNI && UNI.items.length ? segRU() : ''}
     <div class="chips" id="fTipo"><button class="chip ${FILT.tipo === 'todos' ? 'on' : ''}" data-t="todos">Todos (${rs.length})</button>${Object.entries(TIPOS).map(([k, t]) => `<button class="chip ${FILT.tipo === k ? 'on' : ''}" data-t="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${esc(t.extra ? t.n : t.n.split(' ')[0])} (${cnt(k)})</button>`).join('')}</div>
     <input class="f" id="fQ" placeholder="Buscar por código, nombre o texto" value="${esc(FILT.q)}" style="margin:12px 0">
     <div class="list">${vis.length ? vis.map(r => { const dd = fFecha(r.fecha); const hd = dd !== dia ? `<h3>${dd}</h3>` : ''; dia = dd;
-      return hd + `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fHora(r.fecha)}${r.autor ? ' · ' + esc(r.autor) : ''}${r.fotos.length ? ' · ' + r.fotos.length + ' foto' + (r.fotos.length > 1 ? 's' : '') : ''}${r.lat == null ? ' · sin GPS' : ''}</small><small>${esc(resumenTxt(r))}</small></span></button>`; }).join('') : `<div class="empty">${rs.length ? 'Nada coincide con el filtro.' : 'Todavía no hay registros. Toca el botón + para crear el primero.'}</div>`}</div>`;
+      return hd + `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fHora(r.fecha)}${r.autor ? ' · ' + esc(r.autor) : ''}${r.uni && uniPorId(r.uni) ? ' · ' + esc(uniPorId(r.uni).codigo) : ''}${r.fotos.length ? ' · ' + r.fotos.length + ' foto' + (r.fotos.length > 1 ? 's' : '') : ''}${r.lat == null ? ' · sin GPS' : ''}</small><small>${esc(resumenTxt(r))}</small></span></button>`; }).join('') : `<div class="empty">${rs.length ? 'Nada coincide con el filtro.' : 'Todavía no hay registros. Toca el botón + para crear el primero.'}</div>`}</div>`;
+  enlazarSegRU();
   $('#fTipo').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; FILT.tipo = b.dataset.t; vistaRegistros(); };
   $('#fQ').oninput = e => { FILT.q = e.target.value; clearTimeout(vistaRegistros.h); vistaRegistros.h = setTimeout(async () => { await vistaRegistros(); const i = $('#fQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
 }
+function segRU() { return `<div class="chips" id="segRU" style="margin-bottom:12px"><button class="chip ${FILT.modo !== 'uni' ? 'on' : ''}" data-m="reg">Registros</button><button class="chip ${FILT.modo === 'uni' ? 'on' : ''}" data-m="uni">${esc(UNI.cfg.nombre)}s (${UNI.items.length})</button></div>`; }
+function enlazarSegRU() { const s = $('#segRU'); if (s) s.onclick = e => { const b = e.target.closest('.chip'); if (!b) return; FILT.modo = b.dataset.m; vistaRegistros(); }; }
 function resumenTag(r) {
   const d = r.d; if (r.tipo === 'pozo' && d.resultado) return `<span class="tag ${d.resultado === 'Positivo' ? 'pos' : 'neg'}">${d.resultado}</span>`;
   if (r.tipo === 'ambiental' && d.estado) return `<span class="tag ${d.estado === 'Cumple' ? 'neg' : d.estado === 'No aplica' ? '' : 'pos'}">${esc(d.estado)}</span>`;
@@ -1624,6 +1634,12 @@ async function informeWord() {
   if (pu.length) { S('Registros generales'); D.add(D.tabla(['Código', 'Fecha', eE, eN, 'Título', 'Descripción'], pu.map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, r.d.titulo || '', r.d.obs || '']; }), [1, 1, 1.4, 1.4, 1.6, 3])); }
   Object.entries(TIPOS).filter(([k, t]) => t.extra && por(k).length).forEach(([k, t]) => { S(t.n); const cs = (t.campos || []).slice(0, 7);
     D.add(D.tabla(['Código', 'Fecha', eE, eN, ...cs.map(c => c.l + (c.u ? ` (${c.u})` : ''))], por(k).map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, ...cs.map(c => { const v = r.d[c.k]; return v == null ? '' : Array.isArray(v) ? v.join(', ') : c.t === 'num' ? String(+v).replace('.', ',') : c.t === 'date' ? fFecha(new Date(v + 'T12:00')) : String(v); })]; }), [1, 1, 1.3, 1.3, ...cs.map(c => c.t === 'text' ? 2 : 1.1)])); });
+  if (UNI && UNI.items.length) { D.h1(`${sec++}. Seguimiento de ${UNI.cfg.nombre.toLowerCase()}s`);
+    const tot = {}; UNI.items.forEach(u => { const e = estadoUni(u); tot[e] = (tot[e] || 0) + 1; });
+    D.add(D.p(`De ${UNI.items.length} ${UNI.cfg.nombre.toLowerCase()}s, ${tot.verde || 0} están al día, ${tot.amarillo || 0} en proceso, ${tot.rojo || 0} con pendientes y ${tot.gris || 0} sin revisar.`, {jc: 'both'}));
+    const todos = await DB.all('records'), nreg = id => todos.filter(r => r.uni === id).length;
+    D.add(D.tabla(['Código', ...UNI.cfg.items.map(i => i.l), 'Registros', 'Estado'], UNI.items.map(u => [u.codigo + (u.nombre ? ' · ' + u.nombre : ''), ...UNI.cfg.items.map(i => u.chk[i.k]?.v || '—'), String(nreg(u.id)), EST[estadoUni(u)][1]]), [1.4, ...UNI.cfg.items.map(() => 1), .8, 1]));
+    const obs = UNI.items.filter(u => u.obs); if (obs.length) D.add(D.tabla(['Código', 'Observaciones'], obs.map(u => [u.codigo, u.obs]), [1, 5])); }
   // fotos
   if (INF.fotos) { const fl = []; for (const r of rs) for (const id of r.fotos) { const p = await DB.get('photos', id); if (p) fl.push([r, p]); }
     if (fl.length) { D.h1(`${sec++}. Registro fotográfico`); const filas = [];
@@ -1656,7 +1672,7 @@ function xlsxCrear(hojas) { // [{nombre, filas:[[...]]}]
 }
 async function exportarExcel() {
   const rs = await registrosInf(), [eE, eN] = ejeNombres(), co = r => { if (r.lat == null) return [null, null, null, null]; const [x, y] = aProy(r.lat, r.lon); return [+x.toFixed(3), +y.toFixed(3), +r.lat.toFixed(8), +r.lon.toFixed(8)]; };
-  const comun = ['Código', 'Fecha', 'Hora', 'Registró', eE, eN, 'Latitud', 'Longitud', 'Precisión GPS (m)', 'Fotos'], base = r => [r.codigo, fFecha(r.fecha), fHora(r.fecha), r.autor || '', ...co(r), r.acc != null ? +r.acc.toFixed(1) : null, r.fotos.length];
+  const comun = ['Código', 'Fecha', 'Hora', 'Registró', ...(UNI ? [UNI.cfg.nombre] : []), eE, eN, 'Latitud', 'Longitud', 'Precisión GPS (m)', 'Fotos'], base = r => [r.codigo, fFecha(r.fecha), fHora(r.fecha), r.autor || '', ...(UNI ? [uniPorId(r.uni)?.codigo || ''] : []), ...co(r), r.acc != null ? +r.acc.toFixed(1) : null, r.fotos.length];
   const hojas = [], por = t => rs.filter(r => r.tipo === t);
   const def = {pozo: [['Resultado', 'Dimensión', 'Profundidad (cm)', 'Motivo de cierre', 'Niveles', 'Observaciones'], r => [r.d.resultado, r.d.dimension, r.d.profundidad, r.d.motivo, (r.d.niveles || []).length, r.d.obs]],
     hallazgo: [['Material', 'Cantidad', 'Contexto', 'Asociado', 'Bolsa', 'Profundidad (cm)', 'Descripción'], r => [(r.d.material || []).join(', '), r.d.cantidad, r.d.contexto, r.d.asociado, r.d.bolsa, r.d.profundidad, r.d.obs]],
@@ -1667,6 +1683,7 @@ async function exportarExcel() {
   for (const [t, [cab, fn]] of Object.entries(def)) if (por(t).length) hojas.push({nombre: tipoN(t).replace(/[\/\\?*\[\]:]/g, '-'), filas: [[...comun, ...cab], ...por(t).map(r => [...base(r), ...fn(r)])]});
   const nv = []; por('pozo').forEach(r => (r.d.niveles || []).forEach((n, i) => nv.push([r.codigo, i + 1, n.desde, n.hasta, n.color, n.textura, (n.materiales || []).join(', '), n.cantidad])));
   if (nv.length) hojas.push({nombre: 'Estratigrafía', filas: [['Pozo', 'Nivel', 'Desde (cm)', 'Hasta (cm)', 'Color', 'Textura', 'Material', 'Cantidad'], ...nv]});
+  if (UNI && UNI.items.length) hojas.push({nombre: (UNI.cfg.nombre + 's').slice(0, 31), filas: [['Código', 'Nombre', ...UNI.cfg.items.map(i => i.l), 'Estado', 'Observaciones', 'Latitud', 'Longitud'], ...UNI.items.map(u => [u.codigo, u.nombre, ...UNI.cfg.items.map(i => u.chk[i.k]?.v || ''), EST[estadoUni(u)][1], u.obs, +u.centro[1].toFixed(7), +u.centro[0].toFixed(7)])]});
   if (!hojas.length) return toast('No hay registros en ese periodo');
   descargar(new Blob([await xlsxCrear(hojas).arrayBuffer()], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), nomArch('datos ' + isoDia(Date.now())) + '.xlsx');
 }
@@ -1684,7 +1701,7 @@ async function exportarPaquete(todo) {
   for (const r of rs) for (const id of r.fotos) { const p = await DB.get('photos', id); if (p) fotos.push({id, rec: p.rec, w: p.w, h: p.h, fecha: p.fecha, desc: p.desc || '', b64: await b64(p.blob)}); }
   const capas = todo ? (await DB.all('layers')).filter(l => l.proj === PROY.id) : [];
   const tipos = {}; new Set(rs.map(r => r.tipo)).forEach(t => { if (CFG.tiposExtra[t]) tipos[t] = CFG.tiposExtra[t]; });
-  const o = {app: 'terracampo', v: 1, de: CFG.usuario || '', fecha: Date.now(), proyecto: PROY, registros: rs, fotos, capas, tipos};
+  const o = {app: 'terracampo', v: 1, de: CFG.usuario || '', fecha: Date.now(), proyecto: PROY, registros: rs, fotos, capas, tipos, unidades: await DB.get('kv', uniKey())};
   descargar(new Blob([JSON.stringify(o)], {type: 'application/json'}), nomArch((todo ? 'copia completa ' : 'registros ') + (CFG.usuario || '') + ' ' + isoDia(Date.now())) + '.tcampo');
 }
 async function importarPaquete(o) {
@@ -1697,8 +1714,146 @@ async function importarPaquete(o) {
   for (const r of o.registros) { const cur = await DB.get('records', r.id); if (!cur) { await DB.put('records', r); nN++; } else if ((r.mod || 0) > (cur.mod || 0)) { await DB.put('records', r); nA++; } }
   for (const f of o.fotos) if (!(await DB.get('photos', f.id))) { const bin = atob(f.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await DB.put('photos', {id: f.id, rec: f.rec, w: f.w, h: f.h, fecha: f.fecha, desc: f.desc || '', blob: new Blob([u], {type: 'image/jpeg'})}); }
   for (const l of (o.capas || [])) if (!(await DB.get('layers', l.id))) await DB.put('layers', l);
+  if (o.unidades) { const k = 'uni_' + p.id, cur = await DB.get('kv', k);
+    if (!cur || cur.capa !== o.unidades.capa && (o.unidades.mod || 0) > (cur.mod || 0)) await DB.put('kv', o.unidades, k);
+    else { const m = new Map(cur.items.map(u => [u.id, u])); o.unidades.items.forEach(u => { const c = m.get(u.id); if (!c) cur.items.push(u); else { Object.entries(u.chk || {}).forEach(([ck, v]) => { if ((v.f || 0) > (c.chk[ck]?.f || 0)) c.chk[ck] = v; }); if ((u.mod || 0) > (c.mod || 0)) { c.nombre = u.nombre; c.obs = u.obs; c.mod = u.mod; } } });
+      if ((o.unidades.mod || 0) > (cur.mod || 0)) cur.cfg = o.unidades.cfg; await DB.put('kv', cur, k); } }
   if (PROY.id !== p.id) { PROY = p; await DB.put('kv', p.id, 'proy'); }
   await refrescar(); const nc = (o.capas || []).length; toast(`Proyecto ${p.nombre}${o.de ? ' (de ' + o.de + ')' : ''}: ${nN} registros nuevos${nA ? ', ' + nA + ' actualizados' : ''}${nc ? ' · ' + nc + ' capa' + (nc > 1 ? 's' : '') : ''}`, 4500);
+}
+
+/* ================= unidades de seguimiento (plataformas) ================= */
+let UNI = null, UNIL = null;   // datos del proyecto abierto y capa del mapa
+const EST = {verde: ['#2E9E5B', 'Al día'], amarillo: ['#E0A31A', 'En proceso'], rojo: ['#D64541', 'Pendiente'], gris: ['#9AA0A6', 'Sin revisar']};
+const CHK_OPC = ['Sí', 'No', 'En proceso', 'No aplica'];
+const uniKey = () => 'uni_' + PROY.id;
+async function cargarUni() { UNI = (await DB.get('kv', uniKey())) || null; }
+async function guardarUni() { await DB.put('kv', UNI, uniKey()); }
+function estadoUni(u) {
+  const its = UNI.cfg.items; let si = 0, no = 0, pr = 0, na = 0;
+  its.forEach(i => { const v = u.chk?.[i.k]?.v; if (v === 'Sí') si++; else if (v === 'No') no++; else if (v === 'En proceso') pr++; else if (v === 'No aplica') na++; });
+  if (!si && !no && !pr && !na) return 'gris';
+  if (no) return 'rojo';
+  if (si + na === its.length) return 'verde';
+  return 'amarillo';
+}
+function enPoligono(lon, lat, ring) { let ins = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) ins = !ins; } return ins; }
+function uniEn(lat, lon) { if (!UNI || lat == null) return null; return UNI.items.find(u => enPoligono(lon, lat, u.ring)) || null; }
+const uniPorId = id => UNI?.items.find(u => u.id === id);
+
+/* --- pintar en el mapa --- */
+function pintarUni() {
+  if (UNIL) { MAP.removeLayer(UNIL); UNIL = null; }
+  if (!UNI || !UNI.items.length) return;
+  UNIL = L.layerGroup();
+  UNI.items.forEach(u => { const e = estadoUni(u), c = EST[e][0];
+    const p = L.polygon(u.ring.map(([x, y]) => [y, x]), {color: c, weight: 3, fillColor: c, fillOpacity: .35});
+    p.bindTooltip(u.codigo, {permanent: true, direction: 'center', className: 'uniLbl'});
+    p.on('click', ev => { L.DomEvent.stop(ev); fichaUni(u.id); });
+    p.addTo(UNIL); });
+  if (UNI.visible !== false) UNIL.addTo(MAP);
+  etiquetasUni();
+}
+function etiquetasUni() { if (!UNIL) return; const z = MAP.getZoom(); document.querySelectorAll('.uniLbl').forEach(t => t.style.display = z >= 16 ? '' : 'none'); }
+
+/* --- crear unidades a partir de una capa --- */
+async function crearUnidades(capaId) {
+  const l = await DB.get('layers', capaId), pols = l.fc.features.filter(f => f.geometry.type === 'Polygon' || (f.geometry.type === 'LineString' && f.geometry.coordinates.length > 3 && dist(f.geometry.coordinates[0][1], f.geometry.coordinates[0][0], ...f.geometry.coordinates.at(-1).slice().reverse()) < 0.5));
+  if (!pols.length) return toast('Esta capa no tiene polígonos cerrados');
+  const campo = ['Layer', 'capa_dxf', 'nombre'].find(k => pols.some(f => f.properties[k]));
+  const grupos = {}; pols.forEach(f => { const v = f.properties[campo] || '(sin nombre)'; (grupos[v] = grupos[v] || []).push(f); });
+  const ringDe = f => f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
+  const medArea = fs => { const a = fs.map(f => areaPol(ringDe(f))).sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
+  const ord = Object.entries(grupos).sort((a, b) => b[1].length - a[1].length);
+  let sel = new Set(), cfg = UNI?.cfg || {nombre: 'Plataforma', pre: 'PL', items: [{k: 'i' + uid(), l: 'Trincho', tipo: null}, {k: 'i' + uid(), l: 'Tratamiento de agua', tipo: null}, {k: 'i' + uid(), l: 'Señalización', tipo: null}, {k: 'i' + uid(), l: 'Cerramiento', tipo: null}]};
+  const tr = Object.keys(TIPOS).find(k => /trinch/i.test(TIPOS[k].n)); if (tr && !UNI) cfg.items[0].tipo = tr;
+  const pintar = () => {
+    const fs = [...sel].flatMap(k => grupos[k]), n = unir(fs).length;
+    abrirSheet(`<div class="hd"><button class="x2" onclick="panelCapas()" aria-label="Volver">‹</button><h2>Unidades de seguimiento</h2></div>
+      <p class="muted" style="margin-top:0">Cada polígono escogido se vuelve una ficha con su lista de chequeo y sus registros. Escoge solo los polígonos que son unidades (por ejemplo las plataformas) y deja por fuera el corredor de la vía y los detalles.</p>
+      <div class="card"><b>1. ¿Cuáles polígonos?</b><p class="muted" style="margin:4px 0 8px">Agrupados por ${campo === 'Layer' ? 'capa del CAD' : 'nombre'}. Área típica entre paréntesis.</p>
+      <div class="chips" id="uG">${ord.map(([k, fs]) => `<button class="chip ${sel.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} · ${fs.length} (${nf(medArea(fs), 0)} m²)</button>`).join('')}</div></div>
+      <div class="card"><b>2. Nombre</b><div class="row"><div><span class="lbl">Cada unidad se llama</span><input class="f" id="uN" value="${esc(cfg.nombre)}"></div><div style="flex:.6"><span class="lbl">Prefijo</span><input class="f" id="uP" value="${esc(cfg.pre)}"></div></div></div>
+      <div class="kpi"><div><b>${n}</b>unidades a crear</div><div><b>${fs.length - n}</b>repetidos o internos que se unen</div></div>
+      ${UNI?.items.length ? `<p class="muted">Ya hay ${UNI.items.length} unidades en este proyecto. Al crear se reemplazan (sus listas de chequeo se pierden).</p>` : ''}
+      <button class="btn" style="width:100%;margin-top:12px" id="uOk" ${n ? '' : 'disabled'}>Crear ${n} unidades</button>`);
+    $('#uG').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); cfg.nombre = $('#uN').value; cfg.pre = $('#uP').value; pintar(); };
+    $('#uOk').onclick = async () => { cfg.nombre = $('#uN').value.trim() || 'Unidad'; cfg.pre = $('#uP').value.trim().toUpperCase() || 'U';
+      if (UNI?.items.length && !(await confirmar(`¿Reemplazar las ${UNI.items.length} unidades actuales?`, 'Reemplazar'))) return pintar();
+      const rs = unir(fs).map(f => ringDe(f).map(([x, y]) => [x, y]));
+      // ordenar a lo largo del corredor (eje principal de los centros), de oeste a este
+      const cs = rs.map(r => { let x = 0, y = 0; r.forEach(p => { x += p[0]; y += p[1]; }); return [x / r.length, y / r.length]; });
+      const mx = cs.reduce((s, c) => s + c[0], 0) / cs.length, my = cs.reduce((s, c) => s + c[1], 0) / cs.length;
+      let sxx = 0, sxy = 0, syy = 0; cs.forEach(([x, y]) => { sxx += (x - mx) ** 2; sxy += (x - mx) * (y - my); syy += (y - my) ** 2; });
+      const th = Math.atan2(2 * sxy, sxx - syy) / 2; let dx = Math.cos(th), dy = Math.sin(th); if (dx < 0) { dx = -dx; dy = -dy; }
+      const idx = cs.map((c, i) => [i, (c[0] - mx) * dx + (c[1] - my) * dy]).sort((a, b) => a[1] - b[1]).map(a => a[0]);
+      UNI = {cfg, capa: capaId, visible: true, items: idx.map((i, n) => ({id: uid(), codigo: `${cfg.pre}-${String(n + 1).padStart(3, '0')}`, nombre: '', ring: rs[i], centro: cs[i], chk: {}, obs: '', mod: Date.now()})), mod: Date.now()};
+      await guardarUni(); const ly = await DB.get('layers', capaId); ly.visible = false; await DB.put('layers', ly);
+      cerrarSheet(); await refrescar(); verTodo(); toast(`Se crearon ${UNI.items.length} unidades. Toca una en el mapa para ver su ficha.`, 4500); };
+  };
+  pintar();
+}
+function unir(fs) { // quita polígonos repetidos o contenidos en otro más grande
+  const ringDe = f => f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
+  const it = fs.map(f => { const r = ringDe(f); let x = 0, y = 0; r.forEach(p => { x += p[0]; y += p[1]; }); return {f, r, a: areaPol(r), c: [x / r.length, y / r.length]}; }).filter(o => o.a > 0.5).sort((a, b) => b.a - a.a);
+  const keep = []; for (const o of it) if (!keep.some(k => enPoligono(o.c[0], o.c[1], k.r))) keep.push(o);
+  return keep.map(k => k.f);
+}
+
+/* --- ficha de una unidad --- */
+async function fichaUni(id) {
+  const u = uniPorId(id); if (!u) return; MAP.closePopup();
+  const rs = (await DB.all('records')).filter(r => r.proj === PROY.id && r.uni === id).sort((a, b) => b.fecha - a.fecha), e = estadoUni(u);
+  abrirSheet(`<div class="hd"><span class="dot" style="width:18px;height:18px;border-radius:50%;background:${EST[e][0]}"></span><h2>${esc(u.codigo)}${u.nombre ? ' · ' + esc(u.nombre) : ''}</h2><button class="x2" onclick="cerrarSheet()" aria-label="Cerrar">×</button></div>
+    <p class="muted" style="margin:-2px 0 10px">${esc(UNI.cfg.nombre)} · <b style="color:${EST[e][0]}">${EST[e][1]}</b> · ${nf(areaPol(u.ring), 0)} m²</p>
+    <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" id="fIr">Ir aquí</button><button class="btn sm ghost" id="fVer">Ver en el mapa</button><button class="btn sm ghost" id="fNom">Cambiar nombre</button></div>
+    <div class="card"><b>Lista de chequeo</b>${UNI.cfg.items.map(i => { const c = u.chk[i.k] || {}; return `<div style="padding:10px 0;border-bottom:1px solid var(--line)" data-k="${i.k}"><div class="row"><b style="font-size:15px">${esc(i.l)}</b><small class="muted" style="text-align:right">${c.f ? fFecha(c.f) + (c.por ? ' · ' + esc(c.por) : '') : ''}</small></div>
+        <div class="chips" style="margin-top:6px">${CHK_OPC.map(o => `<button class="chip ${c.v === o ? 'on' : ''}">${o}</button>`).join('')}</div>${c.nota ? `<small class="muted">${esc(c.nota)}</small>` : ''}</div>`; }).join('')}
+      <span class="lbl">Observaciones de la ${esc(UNI.cfg.nombre.toLowerCase())}</span><textarea class="f" id="fObs" rows="2">${esc(u.obs || '')}</textarea></div>
+    <div class="card"><b>Registros (${rs.length})</b>
+      <div class="list" style="margin-top:8px">${rs.map(r => `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fFecha(r.fecha)}</small><small>${esc(resumenTxt(r))}</small></span></button>`).join('') || '<p class="muted">Aún no tiene registros.</p>'}</div>
+      <span class="lbl">Agregar a esta ${esc(UNI.cfg.nombre.toLowerCase())}</span><div class="chips">${Object.entries(TIPOS).map(([k, t]) => `<button class="chip" data-nt="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${esc(t.n)}</button>`).join('')}</div></div>`);
+  const sv = async () => { u.mod = Date.now(); await guardarUni(); pintarUni(); };
+  $('#sheetIn').querySelectorAll('[data-k]').forEach(row => row.querySelector('.chips').onclick = async ev => { const b = ev.target.closest('.chip'); if (!b) return; const k = row.dataset.k, v = b.textContent;
+    u.chk[k] = u.chk[k]?.v === v ? {} : {v, f: Date.now(), por: CFG.usuario || ''}; await sv(); const y = $('#sheetIn').scrollTop; await fichaUni(id); $('#sheetIn').scrollTop = y; });
+  $('#fObs').onchange = async e => { u.obs = e.target.value; await sv(); };
+  $('#fIr').onclick = () => { cerrarSheet(); irA({lat: u.centro[1], lon: u.centro[0], nombre: u.codigo}); };
+  $('#fVer').onclick = () => { cerrarSheet(); vista('mapa'); MAP.fitBounds(L.latLngBounds(u.ring.map(([x, y]) => [y, x])), {maxZoom: 19, padding: [40, 40]}); };
+  $('#fNom').onclick = async () => { const n = await pedirTexto('Nombre de ' + u.codigo, u.nombre); if (n === null) return; u.nombre = n; await sv(); fichaUni(id); };
+  $('#sheetIn').querySelectorAll('[data-nt]').forEach(b => b.onclick = async () => { await nuevoRegistro(b.dataset.nt, id); });
+}
+/* al guardar un registro de un tipo ligado a un punto de la lista, se marca solo */
+async function marcarPorRegistro(r) {
+  if (!UNI || !r.uni) return; const u = uniPorId(r.uni); if (!u) return; let cambio = false;
+  UNI.cfg.items.forEach(i => { if (i.tipo === r.tipo && u.chk[i.k]?.v !== 'Sí') { u.chk[i.k] = {v: 'Sí', f: r.fecha, por: r.autor || '', nota: 'Marcado por el registro ' + r.codigo}; cambio = true; } });
+  if (cambio) { u.mod = Date.now(); await guardarUni(); }
+}
+
+/* --- lista de unidades y configuración --- */
+async function vistaUnidades() {
+  const rs = (await DB.all('records')).filter(r => r.proj === PROY.id), cnt = {}; rs.forEach(r => { if (r.uni) cnt[r.uni] = (cnt[r.uni] || 0) + 1; });
+  const tot = {}; UNI.items.forEach(u => { const e = estadoUni(u); tot[e] = (tot[e] || 0) + 1; });
+  return `<div class="kpi" style="margin-bottom:12px">${Object.entries(EST).map(([k, [c, n]]) => `<div><b style="color:${c}">${tot[k] || 0}</b>${n}</div>`).join('')}</div>
+    <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" onclick="configUni()">Configurar lista de chequeo</button><button class="btn sm ghost" onclick="toggleUniMapa()">${UNI.visible === false ? 'Mostrar' : 'Ocultar'} en el mapa</button></div>
+    <div class="list">${UNI.items.map(u => { const e = estadoUni(u); return `<button class="it" style="width:100%;text-align:left" onclick="fichaUni('${u.id}')"><span class="dot" style="background:${EST[e][0]}"></span><span class="tx"><b>${esc(u.codigo)}</b>${u.nombre ? ' · ' + esc(u.nombre) : ''} <span class="tag">${EST[e][1]}</span><small>${UNI.cfg.items.map(i => `${esc(i.l)}: ${u.chk[i.k]?.v || '—'}`).join(' · ')}</small><small>${cnt[u.id] || 0} registro${(cnt[u.id] || 0) === 1 ? '' : 's'}</small></span></button>`; }).join('')}</div>`;
+}
+async function toggleUniMapa() { UNI.visible = UNI.visible === false; await guardarUni(); pintarUni(); vistaRegistros(); }
+function configUni() {
+  const c = structuredClone(UNI.cfg);
+  const pintar = () => { abrirSheet(`<div class="hd"><button class="x2" onclick="cerrarSheet();vista('reg')" aria-label="Volver">‹</button><h2>Lista de chequeo</h2></div>
+    <div class="card"><div class="row"><div><span class="lbl" style="margin-top:0">Nombre de cada unidad</span><input class="f" id="cN" value="${esc(c.nombre)}"></div></div></div>
+    <p class="muted">Puntos que se revisan en cada ${esc(c.nombre.toLowerCase())}. Si ligas un punto a un tipo de registro, se marca <b>Sí</b> solo cuando se crea ese registro en la ${esc(c.nombre.toLowerCase())}.</p>
+    ${c.items.map((i, n) => `<div class="card" data-n="${n}"><div class="row"><input class="f" data-f="l" value="${esc(i.l)}"><button class="btn sm bad" data-x="1" style="flex:none" aria-label="Quitar">×</button></div>
+      <span class="lbl">Se marca solo con el registro</span><select class="f" data-f="tipo"><option value="">— Ninguno (se marca a mano) —</option>${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}" ${i.tipo === k ? 'selected' : ''}>${esc(t.n)}</option>`).join('')}</select></div>`).join('')}
+    <button class="btn ghost" style="width:100%" id="cAdd">+ Agregar punto</button>
+    <div class="bar" style="margin-top:14px"><button class="btn" style="flex:1" id="cOk">Guardar</button><button class="btn bad" id="cDel">Quitar unidades</button></div>`);
+    const leer = () => { c.nombre = $('#cN').value.trim() || c.nombre; document.querySelectorAll('[data-n]').forEach(d => { const i = c.items[+d.dataset.n]; i.l = d.querySelector('[data-f=l]').value.trim(); i.tipo = d.querySelector('[data-f=tipo]').value || null; }); };
+    $('#sheetIn').querySelectorAll('[data-x]').forEach(b => b.onclick = () => { leer(); c.items.splice(+b.closest('[data-n]').dataset.n, 1); pintar(); });
+    $('#cAdd').onclick = () => { leer(); c.items.push({k: 'i' + uid(), l: '', tipo: null}); pintar(); };
+    $('#cOk').onclick = async () => { leer(); c.items = c.items.filter(i => i.l); UNI.cfg = c; UNI.mod = Date.now(); await guardarUni(); pintarUni(); cerrarSheet(); vista('reg'); toast('Lista de chequeo guardada'); };
+    $('#cDel').onclick = async () => { if (!(await confirmar(`¿Quitar las ${UNI.items.length} unidades de este proyecto? Los registros no se borran.`, 'Quitar'))) return pintar(); await DB.del('kv', uniKey()); UNI = null; pintarUni(); vista('reg'); toast('Unidades quitadas'); };
+  };
+  pintar();
 }
 
 /* ================= proyectos ================= */
@@ -1883,11 +2038,11 @@ function vista(v) {
   if (v === 'mapa') setTimeout(() => MAP.invalidateSize(), 50);
   if (v === 'reg') vistaRegistros(); if (v === 'inf') vistaInformes(); if (v === 'aj') vistaAjustes();
 }
-async function refrescar() { aplicarTema(); await pintarCapas(); await pintarRegistros(); if (VISTA !== 'mapa') vista(VISTA); }
+async function refrescar() { aplicarTema(); await cargarUni(); await pintarCapas(); await pintarRegistros(); pintarUni(); if (VISTA !== 'mapa') vista(VISTA); }
 async function logoNormal(file) { const im = await createImageBitmap(file), s = Math.min(1, 400 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/png'); }
 async function iniciar() {
   try { await DB.open(); } catch (e) { document.body.innerHTML = '<p style="padding:20px">Este navegador no permite guardar datos. Abre la app en Chrome.</p>'; return; }
-  await cargarCfg(); aplicarTema(); iniciarMapa(); await pintarCapas(); await pintarRegistros(); verTodo();
+  await cargarCfg(); aplicarTema(); iniciarMapa(); await cargarUni(); await pintarCapas(); await pintarRegistros(); pintarUni(); verTodo();
   document.querySelectorAll('nav button[data-v]').forEach(b => b.onclick = () => vista(b.dataset.v));
   $('#bproj').onclick = panelProyectos;
   $('#sheet').onclick = e => { if (e.target.id === 'sheet') cerrarSheet(); };
@@ -1914,7 +2069,7 @@ async function iniciar() {
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
   setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '1.9 · 6-dic-2026';
+const VERSION_APP = '2.0 · 6-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
