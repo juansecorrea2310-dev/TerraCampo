@@ -1229,7 +1229,7 @@ function actualizarDentro() {
       const nm = f.properties.nombre || g._capa.nombre;
       if (ins) dentro.push({nm, d: dmin, capa: g._capa.nombre}); else if (!cerca || dmin < cerca.d) cerca = {nm, d: dmin, capa: g._capa.nombre};
     } }
-  const un = uniEn(lat, lon); if (un) { b.style.display = 'block'; b.className = 'in'; const e = estadoUni(un); b.innerHTML = `<b>En ${esc(un.codigo)}${un.nombre ? ' · ' + esc(un.nombre) : ''}</b> <span class="tag" style="background:${EST[e][0]};color:#fff">${EST[e][1]}</span><br><a href="#" onclick="fichaUni('${un.id}');return false">Abrir ficha</a> · GPS ±${nf(GPS.pos.acc, 0)} m`; return; }
+  const un = uniEn(lat, lon); if (un) { b.style.display = 'block'; b.className = 'in'; const e = estadoUni(un); b.innerHTML = `<b>En ${esc(un.codigo)}${un.nombre ? ' · ' + esc(un.nombre) : ''}</b> <span class="tag" style="background:${colEst(e)};color:#fff">${EST[e][1]}</span><br><a href="#" onclick="fichaUni('${un.id}');return false">Abrir ficha</a> · GPS ±${nf(GPS.pos.acc, 0)} m`; return; }
   if (!dentro.length && !cerca) { b.style.display = 'none'; return; }
   b.style.display = 'block';
   if (dentro.length) { b.className = 'in'; b.innerHTML = `<b>Dentro de: ${esc([...new Set(dentro.map(d => d.nm))].join(', '))}</b><br>A ${fDist(Math.min(...dentro.map(d => d.d)))} del borde · GPS ±${nf(GPS.pos.acc, 0)} m`; }
@@ -1642,11 +1642,11 @@ async function informeWord() {
   if (pu.length) { S('Registros generales'); D.add(D.tabla(['Código', 'Fecha', eE, eN, 'Título', 'Descripción'], pu.map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, r.d.titulo || '', r.d.obs || '']; }), [1, 1, 1.4, 1.4, 1.6, 3])); }
   Object.entries(TIPOS).filter(([k, t]) => t.extra && por(k).length).forEach(([k, t]) => { S(t.n); const cs = (t.campos || []).slice(0, 7);
     D.add(D.tabla(['Código', 'Fecha', eE, eN, ...cs.map(c => c.l + (c.u ? ` (${c.u})` : ''))], por(k).map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, ...cs.map(c => { const v = r.d[c.k]; return v == null ? '' : Array.isArray(v) ? v.join(', ') : c.t === 'num' ? String(+v).replace('.', ',') : c.t === 'date' ? fFecha(new Date(v + 'T12:00')) : String(v); })]; }), [1, 1, 1.3, 1.3, ...cs.map(c => c.t === 'text' ? 2 : 1.1)])); });
-  if (UNI && UNI.items.length) { D.h1(`${sec++}. Seguimiento de ${UNI.cfg.nombre.toLowerCase()}s`);
+  if (UNI && UNI.items.length) { await cargarUni(); D.h1(`${sec++}. Seguimiento de ${UNI.cfg.nombre.toLowerCase()}s`);
     const tot = {}; UNI.items.forEach(u => { const e = estadoUni(u); tot[e] = (tot[e] || 0) + 1; });
-    D.add(D.p(`De ${UNI.items.length} ${UNI.cfg.nombre.toLowerCase()}s, ${tot.verde || 0} están al día, ${tot.amarillo || 0} en proceso, ${tot.rojo || 0} con pendientes y ${tot.gris || 0} sin revisar.`, {jc: 'both'}));
+    D.add(D.p(`De ${UNI.items.length} ${UNI.cfg.nombre.toLowerCase()}s, ${tot.verde || 0} están completas, ${tot.amarillo || 0} incompletas y ${tot.gris || 0} sin registros.${UNI.cfg.req.length ? ' Cada una debe tener: ' + UNI.cfg.req.map(tipoN).join(', ').toLowerCase() + '.' : ''}`, {jc: 'both'}));
     const todos = await DB.all('records'), nreg = id => todos.filter(r => r.uni === id).length;
-    D.add(D.tabla(['Código', ...UNI.cfg.items.map(i => i.l), 'Registros', 'Estado'], UNI.items.map(u => [u.codigo + (u.nombre ? ' · ' + u.nombre : ''), ...UNI.cfg.items.map(i => u.chk[i.k]?.v || '—'), String(nreg(u.id)), EST[estadoUni(u)][1]]), [1.4, ...UNI.cfg.items.map(() => 1), .8, 1]));
+    D.add(D.tabla(['Código', ...UNI.cfg.req.map(tipoN), 'Registros', 'Estado'], UNI.items.map(u => [u.codigo + (u.nombre ? ' · ' + u.nombre : ''), ...UNI.cfg.req.map(t => regsUni(u, t).length ? 'Sí (' + regsUni(u, t).length + ')' : 'No'), String(nreg(u.id)), EST[estadoUni(u)][1]]), [1.4, ...UNI.cfg.req.map(() => 1), .8, 1]));
     const obs = UNI.items.filter(u => u.obs); if (obs.length) D.add(D.tabla(['Código', 'Observaciones'], obs.map(u => [u.codigo, u.obs]), [1, 5])); }
   // fotos
   if (INF.fotos) { const fl = []; for (const r of rs) for (const id of r.fotos) { const p = await DB.get('photos', id); if (p) fl.push([r, p]); }
@@ -1691,7 +1691,8 @@ async function exportarExcel() {
   for (const [t, [cab, fn]] of Object.entries(def)) if (por(t).length) hojas.push({nombre: tipoN(t).replace(/[\/\\?*\[\]:]/g, '-'), filas: [[...comun, ...cab], ...por(t).map(r => [...base(r), ...fn(r)])]});
   const nv = []; por('pozo').forEach(r => (r.d.niveles || []).forEach((n, i) => nv.push([r.codigo, i + 1, n.desde, n.hasta, n.color, n.textura, (n.materiales || []).join(', '), n.cantidad])));
   if (nv.length) hojas.push({nombre: 'Estratigrafía', filas: [['Pozo', 'Nivel', 'Desde (cm)', 'Hasta (cm)', 'Color', 'Textura', 'Material', 'Cantidad'], ...nv]});
-  if (UNI && UNI.items.length) hojas.push({nombre: (UNI.cfg.nombre + 's').slice(0, 31), filas: [['Código', 'Nombre', ...UNI.cfg.items.map(i => i.l), 'Estado', 'Observaciones', 'Latitud', 'Longitud'], ...UNI.items.map(u => [u.codigo, u.nombre, ...UNI.cfg.items.map(i => u.chk[i.k]?.v || ''), EST[estadoUni(u)][1], u.obs, +u.centro[1].toFixed(7), +u.centro[0].toFixed(7)])]});
+  if (UNI && UNI.items.length) await cargarUni();
+  if (UNI && UNI.items.length) hojas.push({nombre: (UNI.cfg.nombre + 's').slice(0, 31), filas: [['Código', 'Nombre', ...UNI.cfg.req.map(tipoN), 'Estado', 'Observaciones', 'Latitud', 'Longitud'], ...UNI.items.map(u => [u.codigo, u.nombre, ...UNI.cfg.req.map(t => regsUni(u, t).length), EST[estadoUni(u)][1], u.obs, +u.centro[1].toFixed(7), +u.centro[0].toFixed(7)])]});
   if (!hojas.length) return toast('No hay registros en ese periodo');
   descargar(new Blob([await xlsxCrear(hojas).arrayBuffer()], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), nomArch('datos ' + isoDia(Date.now())) + '.xlsx');
 }
@@ -1724,7 +1725,7 @@ async function importarPaquete(o) {
   for (const l of (o.capas || [])) if (!(await DB.get('layers', l.id))) await DB.put('layers', l);
   if (o.unidades) { const k = 'uni_' + p.id, cur = await DB.get('kv', k);
     if (!cur || cur.capa !== o.unidades.capa && (o.unidades.mod || 0) > (cur.mod || 0)) await DB.put('kv', o.unidades, k);
-    else { const m = new Map(cur.items.map(u => [u.id, u])); o.unidades.items.forEach(u => { const c = m.get(u.id); if (!c) cur.items.push(u); else { Object.entries(u.chk || {}).forEach(([ck, v]) => { if ((v.f || 0) > (c.chk[ck]?.f || 0)) c.chk[ck] = v; }); if ((u.mod || 0) > (c.mod || 0)) { c.nombre = u.nombre; c.obs = u.obs; c.mod = u.mod; } } });
+    else { const m = new Map(cur.items.map(u => [u.id, u])); o.unidades.items.forEach(u => { const c = m.get(u.id); if (!c) cur.items.push(u); else { Object.entries(u.chk || {}).forEach(([ck, v]) => { c.chk = c.chk || {}; if ((v.f || 0) > (c.chk[ck]?.f || 0)) c.chk[ck] = v; }); if ((u.mod || 0) > (c.mod || 0)) { c.nombre = u.nombre; c.obs = u.obs; c.mod = u.mod; } } });
       if ((o.unidades.mod || 0) > (cur.mod || 0)) cur.cfg = o.unidades.cfg; await DB.put('kv', cur, k); } }
   if (PROY.id !== p.id) { PROY = p; await DB.put('kv', p.id, 'proy'); }
   await refrescar(); const nc = (o.capas || []).length; toast(`Proyecto ${p.nombre}${o.de ? ' (de ' + o.de + ')' : ''}: ${nN} registros nuevos${nA ? ', ' + nA + ' actualizados' : ''}${nc ? ' · ' + nc + ' capa' + (nc > 1 ? 's' : '') : ''}`, 4500);
@@ -1732,19 +1733,18 @@ async function importarPaquete(o) {
 
 /* ================= unidades de seguimiento (plataformas) ================= */
 let UNI = null, UNIL = null;   // datos del proyecto abierto y capa del mapa
-const EST = {verde: ['#2E9E5B', 'Al día'], amarillo: ['#E0A31A', 'En proceso'], rojo: ['#D64541', 'Pendiente'], gris: ['#9AA0A6', 'Sin revisar']};
-const CHK_OPC = ['Sí', 'No', 'En proceso', 'No aplica'];
+const EST = {verde: ['#2E9E5B', 'Completa'], amarillo: ['#E0A31A', 'Incompleta'], gris: ['#9AA0A6', 'Sin registros']};
 const uniKey = () => 'uni_' + PROY.id;
-async function cargarUni() { UNI = (await DB.get('kv', uniKey())) || null; }
+let UREC = new Map();   // id de unidad -> {tipo: [registros]}
+async function cargarUni() { UNI = (await DB.get('kv', uniKey())) || null;
+  if (UNI) { if (!UNI.cfg.req) UNI.cfg.req = (UNI.cfg.items || []).map(i => i.tipo).filter(Boolean); UNI.cfg.req = UNI.cfg.req.filter(t => TIPOS[t]); }
+  UREC = new Map(); if (!UNI) return;
+  (await DB.all('records')).filter(r => r.proj === PROY.id && r.uni).sort((a, b) => b.fecha - a.fecha).forEach(r => { const m = UREC.get(r.uni) || {}; (m[r.tipo] = m[r.tipo] || []).push(r); UREC.set(r.uni, m); }); }
 async function guardarUni() { await DB.put('kv', UNI, uniKey()); }
-function estadoUni(u) {
-  const its = UNI.cfg.items; let si = 0, no = 0, pr = 0, na = 0;
-  its.forEach(i => { const v = u.chk?.[i.k]?.v; if (v === 'Sí') si++; else if (v === 'No') no++; else if (v === 'En proceso') pr++; else if (v === 'No aplica') na++; });
-  if (!si && !no && !pr && !na) return 'gris';
-  if (no) return 'rojo';
-  if (si + na === its.length) return 'verde';
-  return 'amarillo';
-}
+const colEst = e => UNI?.cfg.colores?.[e] || EST[e][0];
+const regsUni = (u, t) => (UREC.get(u.id) || {})[t] || [];
+function estadoUni(u) { const req = UNI.cfg.req || []; if (!req.length) return Object.keys(UREC.get(u.id) || {}).length ? 'verde' : 'gris';
+  const n = req.filter(t => regsUni(u, t).length).length; return n === 0 ? 'gris' : n === req.length ? 'verde' : 'amarillo'; }
 function enPoligono(lon, lat, ring) { let ins = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, yi] = ring[i], [xj, yj] = ring[j]; if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) ins = !ins; } return ins; }
 function uniEn(lat, lon) { if (!UNI || lat == null) return null; return UNI.items.find(u => enPoligono(lon, lat, u.ring)) || null; }
 const uniPorId = id => UNI?.items.find(u => u.id === id);
@@ -1754,7 +1754,7 @@ function pintarUni() {
   if (UNIL) { MAP.removeLayer(UNIL); UNIL = null; }
   if (!UNI || !UNI.items.length) return;
   UNIL = L.layerGroup();
-  UNI.items.forEach(u => { const e = estadoUni(u), c = EST[e][0];
+  UNI.items.forEach(u => { const e = estadoUni(u), c = colEst(e);
     const p = L.polygon(u.ring.map(([x, y]) => [y, x]), {color: c, weight: 3, fillColor: c, fillOpacity: .35});
     p.bindTooltip(u.codigo, {permanent: true, direction: 'center', className: 'uniLbl'});
     p.on('click', ev => { L.DomEvent.stop(ev); fichaUni(u.id); });
@@ -1773,8 +1773,7 @@ async function crearUnidades(capaId) {
   const ringDe = f => f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
   const medArea = fs => { const a = fs.map(f => areaPol(ringDe(f))).sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
   const ord = Object.entries(grupos).sort((a, b) => b[1].length - a[1].length);
-  let sel = new Set(), cfg = UNI?.cfg || {nombre: 'Plataforma', pre: 'PL', items: [{k: 'i' + uid(), l: 'Trincho', tipo: null}, {k: 'i' + uid(), l: 'Tratamiento de agua', tipo: null}, {k: 'i' + uid(), l: 'Señalización', tipo: null}, {k: 'i' + uid(), l: 'Cerramiento', tipo: null}]};
-  const tr = Object.keys(TIPOS).find(k => /trinch/i.test(TIPOS[k].n)); if (tr && !UNI) cfg.items[0].tipo = tr;
+  let sel = new Set(), cfg = UNI?.cfg || {nombre: 'Plataforma', pre: 'PL', req: Object.keys(TIPOS).filter(k => /trinch|agua|señal|cerram/i.test(TIPOS[k].n))};
   const pintar = () => {
     const fs = [...sel].flatMap(k => grupos[k]), n = unir(fs).length;
     abrirSheet(`<div class="hd"><button class="x2" onclick="panelCapas()" aria-label="Volver">‹</button><h2>Unidades de seguimiento</h2></div>
@@ -1783,7 +1782,7 @@ async function crearUnidades(capaId) {
       <div class="chips" id="uG">${ord.map(([k, fs]) => `<button class="chip ${sel.has(k) ? 'on' : ''}" data-k="${esc(k)}">${esc(k)} · ${fs.length} (${nf(medArea(fs), 0)} m²)</button>`).join('')}</div></div>
       <div class="card"><b>2. Nombre</b><div class="row"><div><span class="lbl">Cada unidad se llama</span><input class="f" id="uN" value="${esc(cfg.nombre)}"></div><div style="flex:.6"><span class="lbl">Prefijo</span><input class="f" id="uP" value="${esc(cfg.pre)}"></div></div></div>
       <div class="kpi"><div><b>${n}</b>unidades a crear</div><div><b>${fs.length - n}</b>repetidos o internos que se unen</div></div>
-      ${UNI?.items.length ? `<p class="muted">Ya hay ${UNI.items.length} unidades en este proyecto. Al crear se reemplazan (sus listas de chequeo se pierden).</p>` : ''}
+      ${UNI?.items.length ? `<p class="muted">Ya hay ${UNI.items.length} unidades en este proyecto. Al crear se reemplazan (sus registros no se borran, pero quedan sin plataforma).</p>` : ''}
       <button class="btn" style="width:100%;margin-top:12px" id="uOk" ${n ? '' : 'disabled'}>Crear ${n} unidades</button>`);
     $('#uG').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; const k = b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); cfg.nombre = $('#uN').value; cfg.pre = $('#uP').value; pintar(); };
     $('#uOk').onclick = async () => { cfg.nombre = $('#uN').value.trim() || 'Unidad'; cfg.pre = $('#uP').value.trim().toUpperCase() || 'U';
@@ -1810,55 +1809,47 @@ function unir(fs) { // quita polígonos repetidos o contenidos en otro más gran
 
 /* --- ficha de una unidad --- */
 async function fichaUni(id) {
-  const u = uniPorId(id); if (!u) return; MAP.closePopup();
-  const rs = (await DB.all('records')).filter(r => r.proj === PROY.id && r.uni === id).sort((a, b) => b.fecha - a.fecha), e = estadoUni(u);
-  abrirSheet(`<div class="hd"><span class="dot" style="width:18px;height:18px;border-radius:50%;background:${EST[e][0]}"></span><h2>${esc(u.codigo)}${u.nombre ? ' · ' + esc(u.nombre) : ''}</h2><button class="x2" onclick="cerrarSheet()" aria-label="Cerrar">×</button></div>
-    <p class="muted" style="margin:-2px 0 10px">${esc(UNI.cfg.nombre)} · <b style="color:${EST[e][0]}">${EST[e][1]}</b> · ${nf(areaPol(u.ring), 0)} m²</p>
+  await cargarUni(); const u = uniPorId(id); if (!u) return; MAP.closePopup();
+  const rs = (await DB.all('records')).filter(r => r.proj === PROY.id && r.uni === id).sort((a, b) => b.fecha - a.fecha), e = estadoUni(u), req = UNI.cfg.req || [], nom = UNI.cfg.nombre.toLowerCase();
+  const fila = r => `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fFecha(r.fecha)}${r.autor ? ' · ' + esc(r.autor) : ''}</small><small>${esc(resumenTxt(r))}</small></span></button>`;
+  abrirSheet(`<div class="hd"><span class="dot" style="width:18px;height:18px;border-radius:50%;background:${colEst(e)}"></span><h2>${esc(u.codigo)}${u.nombre ? ' · ' + esc(u.nombre) : ''}</h2><button class="x2" onclick="cerrarSheet()" aria-label="Cerrar">×</button></div>
+    <p class="muted" style="margin:-2px 0 10px">${esc(UNI.cfg.nombre)} · <b style="color:${colEst(e)}">${EST[e][1]}</b> · ${nf(areaPol(u.ring), 0)} m²</p>
     <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" id="fIr">Ir aquí</button><button class="btn sm ghost" id="fVer">Ver en el mapa</button><button class="btn sm ghost" id="fNom">Cambiar nombre</button></div>
-    <div class="card"><b>Lista de chequeo</b>${UNI.cfg.items.map(i => { const c = u.chk[i.k] || {}; return `<div style="padding:10px 0;border-bottom:1px solid var(--line)" data-k="${i.k}"><div class="row"><b style="font-size:15px">${esc(i.l)}</b><small class="muted" style="text-align:right">${c.f ? fFecha(c.f) + (c.por ? ' · ' + esc(c.por) : '') : ''}</small></div>
-        <div class="chips" style="margin-top:6px">${CHK_OPC.map(o => `<button class="chip ${c.v === o ? 'on' : ''}">${o}</button>`).join('')}</div>${c.nota ? `<small class="muted">${esc(c.nota)}</small>` : ''}</div>`; }).join('')}
-      <span class="lbl">Observaciones de la ${esc(UNI.cfg.nombre.toLowerCase())}</span><textarea class="f" id="fObs" rows="2">${esc(u.obs || '')}</textarea></div>
-    <div class="card"><b>Registros (${rs.length})</b>
-      <div class="list" style="margin-top:8px">${rs.map(r => `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fFecha(r.fecha)}</small><small>${esc(resumenTxt(r))}</small></span></button>`).join('') || '<p class="muted">Aún no tiene registros.</p>'}</div>
-      <span class="lbl">Agregar a esta ${esc(UNI.cfg.nombre.toLowerCase())}</span><div class="chips">${Object.entries(TIPOS).map(([k, t]) => `<button class="chip" data-nt="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${esc(t.n)}</button>`).join('')}</div></div>`);
-  const sv = async () => { u.mod = Date.now(); await guardarUni(); pintarUni(); };
-  $('#sheetIn').querySelectorAll('[data-k]').forEach(row => row.querySelector('.chips').onclick = async ev => { const b = ev.target.closest('.chip'); if (!b) return; const k = row.dataset.k, v = b.textContent;
-    u.chk[k] = u.chk[k]?.v === v ? {} : {v, f: Date.now(), por: CFG.usuario || ''}; await sv(); const y = $('#sheetIn').scrollTop; await fichaUni(id); $('#sheetIn').scrollTop = y; });
-  $('#fObs').onchange = async e => { u.obs = e.target.value; await sv(); };
+    ${req.length ? `<div class="card"><b>Lo que debe tener cada ${esc(nom)}</b>${req.map(t => { const x = regsUni(u, t); return `<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><span class="dot" style="flex:none;width:14px;height:14px;border-radius:50%;background:${colorTipo(t)}"></span><span style="flex:3"><b>${esc(tipoN(t))}</b><br><small class="muted">${x.length ? `✓ ${x.length} registro${x.length > 1 ? 's' : ''} · último ${esc(x[0].codigo)} del ${fFecha(x[0].fecha)}` : 'Falta'}</small></span><button class="btn sm ${x.length ? 'ghost' : 'alt'}" data-nt="${t}" style="flex:none">+ ${x.length ? 'Otro' : 'Crear'}</button></div>`; }).join('')}</div>` : `<div class="card"><p class="muted" style="margin:0">Aún no has escogido qué registros debe tener cada ${esc(nom)}. Hazlo en <a href="#" onclick="configUni();return false">Configurar</a>.</p></div>`}
+    <div class="card"><b>Registros de esta ${esc(nom)} (${rs.length})</b><div class="list" style="margin-top:8px">${rs.map(fila).join('') || '<p class="muted">Aún no tiene registros.</p>'}</div>
+      <span class="lbl">Agregar otro registro</span><div class="chips">${Object.entries(TIPOS).filter(([k]) => !req.includes(k)).map(([k, t]) => `<button class="chip" data-nt="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${esc(t.n)}</button>`).join('')}</div>
+      <span class="lbl">Observaciones</span><textarea class="f" id="fObs" rows="2">${esc(u.obs || '')}</textarea></div>`);
+  const sv = async () => { u.mod = Date.now(); await guardarUni(); };
+  $('#fObs').onchange = async ev => { u.obs = ev.target.value; await sv(); };
   $('#fIr').onclick = () => { cerrarSheet(); irA({lat: u.centro[1], lon: u.centro[0], nombre: u.codigo}); };
   $('#fVer').onclick = () => { cerrarSheet(); vista('mapa'); MAP.fitBounds(L.latLngBounds(u.ring.map(([x, y]) => [y, x])), {maxZoom: 19, padding: [40, 40]}); };
-  $('#fNom').onclick = async () => { const n = await pedirTexto('Nombre de ' + u.codigo, u.nombre); if (n === null) return; u.nombre = n; await sv(); fichaUni(id); };
+  $('#fNom').onclick = async () => { const n = await pedirTexto('Nombre de ' + u.codigo, u.nombre); if (n === null) return; u.nombre = n; await sv(); pintarUni(); fichaUni(id); };
   $('#sheetIn').querySelectorAll('[data-nt]').forEach(b => b.onclick = async () => { await nuevoRegistro(b.dataset.nt, id); });
 }
-/* al guardar un registro de un tipo ligado a un punto de la lista, se marca solo */
-async function marcarPorRegistro(r) {
-  if (!UNI || !r.uni) return; const u = uniPorId(r.uni); if (!u) return; let cambio = false;
-  UNI.cfg.items.forEach(i => { if (i.tipo === r.tipo && u.chk[i.k]?.v !== 'Sí') { u.chk[i.k] = {v: 'Sí', f: r.fecha, por: r.autor || '', nota: 'Marcado por el registro ' + r.codigo}; cambio = true; } });
-  if (cambio) { u.mod = Date.now(); await guardarUni(); }
-}
+async function marcarPorRegistro() {}
 
 /* --- lista de unidades y configuración --- */
 async function vistaUnidades() {
-  const rs = (await DB.all('records')).filter(r => r.proj === PROY.id), cnt = {}; rs.forEach(r => { if (r.uni) cnt[r.uni] = (cnt[r.uni] || 0) + 1; });
-  const tot = {}; UNI.items.forEach(u => { const e = estadoUni(u); tot[e] = (tot[e] || 0) + 1; });
-  return `<div class="kpi" style="margin-bottom:12px">${Object.entries(EST).map(([k, [c, n]]) => `<div><b style="color:${c}">${tot[k] || 0}</b>${n}</div>`).join('')}</div>
-    <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" onclick="configUni()">Configurar lista de chequeo</button><button class="btn sm ghost" onclick="toggleUniMapa()">${UNI.visible === false ? 'Mostrar' : 'Ocultar'} en el mapa</button></div>
-    <div class="list">${UNI.items.map(u => { const e = estadoUni(u); return `<button class="it" style="width:100%;text-align:left" onclick="fichaUni('${u.id}')"><span class="dot" style="background:${EST[e][0]}"></span><span class="tx"><b>${esc(u.codigo)}</b>${u.nombre ? ' · ' + esc(u.nombre) : ''} <span class="tag">${EST[e][1]}</span><small>${UNI.cfg.items.map(i => `${esc(i.l)}: ${u.chk[i.k]?.v || '—'}`).join(' · ')}</small><small>${cnt[u.id] || 0} registro${(cnt[u.id] || 0) === 1 ? '' : 's'}</small></span></button>`; }).join('')}</div>`;
+  await cargarUni(); const req = UNI.cfg.req || [], tot = {}; UNI.items.forEach(u => { const e = estadoUni(u); tot[e] = (tot[e] || 0) + 1; });
+  return `<div class="kpi" style="margin-bottom:12px">${Object.entries(EST).map(([k, [, n]]) => `<div><b style="color:${colEst(k)}">${tot[k] || 0}</b>${n}</div>`).join('')}</div>
+    <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" onclick="configUni()">Configurar</button><button class="btn sm ghost" onclick="toggleUniMapa()">${UNI.visible === false ? 'Mostrar' : 'Ocultar'} en el mapa</button></div>
+    <div class="list">${UNI.items.map(u => { const e = estadoUni(u), n = Object.values(UREC.get(u.id) || {}).reduce((s, a) => s + a.length, 0);
+      return `<button class="it" style="width:100%;text-align:left" onclick="fichaUni('${u.id}')"><span class="dot" style="background:${colEst(e)}"></span><span class="tx"><b>${esc(u.codigo)}</b>${u.nombre ? ' · ' + esc(u.nombre) : ''} <span class="tag">${EST[e][1]}</span><small>${req.map(t => `${esc(tipoN(t))}: ${regsUni(u, t).length ? '✓' : '—'}`).join(' · ')}</small><small>${n} registro${n === 1 ? '' : 's'}</small></span></button>`; }).join('')}</div>`;
 }
 async function toggleUniMapa() { UNI.visible = UNI.visible === false; await guardarUni(); pintarUni(); vistaRegistros(); }
 function configUni() {
-  const c = structuredClone(UNI.cfg);
-  const pintar = () => { abrirSheet(`<div class="hd"><button class="x2" onclick="cerrarSheet();vista('reg')" aria-label="Volver">‹</button><h2>Lista de chequeo</h2></div>
-    <div class="card"><div class="row"><div><span class="lbl" style="margin-top:0">Nombre de cada unidad</span><input class="f" id="cN" value="${esc(c.nombre)}"></div></div></div>
-    <p class="muted">Puntos que se revisan en cada ${esc(c.nombre.toLowerCase())}. Si ligas un punto a un tipo de registro, se marca <b>Sí</b> solo cuando se crea ese registro en la ${esc(c.nombre.toLowerCase())}.</p>
-    ${c.items.map((i, n) => `<div class="card" data-n="${n}"><div class="row"><input class="f" data-f="l" value="${esc(i.l)}"><button class="btn sm bad" data-x="1" style="flex:none" aria-label="Quitar">×</button></div>
-      <span class="lbl">Se marca solo con el registro</span><select class="f" data-f="tipo"><option value="">— Ninguno (se marca a mano) —</option>${Object.entries(TIPOS).map(([k, t]) => `<option value="${k}" ${i.tipo === k ? 'selected' : ''}>${esc(t.n)}</option>`).join('')}</select></div>`).join('')}
-    <button class="btn ghost" style="width:100%" id="cAdd">+ Agregar punto</button>
-    <div class="bar" style="margin-top:14px"><button class="btn" style="flex:1" id="cOk">Guardar</button><button class="btn bad" id="cDel">Quitar unidades</button></div>`);
-    const leer = () => { c.nombre = $('#cN').value.trim() || c.nombre; document.querySelectorAll('[data-n]').forEach(d => { const i = c.items[+d.dataset.n]; i.l = d.querySelector('[data-f=l]').value.trim(); i.tipo = d.querySelector('[data-f=tipo]').value || null; }); };
-    $('#sheetIn').querySelectorAll('[data-x]').forEach(b => b.onclick = () => { leer(); c.items.splice(+b.closest('[data-n]').dataset.n, 1); pintar(); });
-    $('#cAdd').onclick = () => { leer(); c.items.push({k: 'i' + uid(), l: '', tipo: null}); pintar(); };
-    $('#cOk').onclick = async () => { leer(); c.items = c.items.filter(i => i.l); UNI.cfg = c; UNI.mod = Date.now(); await guardarUni(); pintarUni(); cerrarSheet(); vista('reg'); toast('Lista de chequeo guardada'); };
+  const c = structuredClone(UNI.cfg); c.req = c.req || []; c.colores = c.colores || {};
+  const pintar = () => { abrirSheet(`<div class="hd"><button class="x2" onclick="cerrarSheet();vista('reg')" aria-label="Volver">‹</button><h2>Configurar ${esc(c.nombre.toLowerCase())}s</h2></div>
+    <div class="card"><span class="lbl" style="margin-top:0">Nombre de cada unidad</span><input class="f" id="cN" value="${esc(c.nombre)}"></div>
+    <div class="card"><b>¿Qué registros debe tener cada ${esc(c.nombre.toLowerCase())}?</b><p class="muted" style="margin:4px 0 6px">Activa los que se exigen. Una ${esc(c.nombre.toLowerCase())} queda <b>completa</b> cuando tiene al menos un registro de cada uno. El color es el del tipo de registro y se usa en toda la app.</p>
+      ${Object.entries(TIPOS).map(([k, t]) => `<div class="colorrow"><input type="checkbox" data-req="${k}" ${c.req.includes(k) ? 'checked' : ''} style="width:24px;height:24px;flex:none"><span>${esc(t.n)}</span><input type="color" data-col="${k}" value="${colorTipo(k)}" aria-label="Color de ${esc(t.n)}"></div>`).join('')}
+      <button class="btn ghost sm" style="margin-top:10px" id="cNuevo">+ Crear tipo de registro nuevo</button></div>
+    <div class="card"><b>Colores del estado en el mapa</b>${Object.entries(EST).map(([k, [, n]]) => `<div class="colorrow"><span>${n}</span><input type="color" data-est="${k}" value="${c.colores[k] || EST[k][0]}"></div>`).join('')}</div>
+    <div class="bar" style="margin-top:6px"><button class="btn" style="flex:1" id="cOk">Guardar</button><button class="btn bad" id="cDel">Quitar unidades</button></div>`);
+    const leer = () => { c.nombre = $('#cN').value.trim() || c.nombre; c.req = [...document.querySelectorAll('[data-req]')].filter(i => i.checked).map(i => i.dataset.req); document.querySelectorAll('[data-est]').forEach(i => c.colores[i.dataset.est] = i.value); };
+    $('#sheetIn').querySelectorAll('[data-col]').forEach(i => i.onchange = async () => { const k = i.dataset.col; CFG.colores[k] = i.value; if (CFG.tiposExtra[k]) { CFG.tiposExtra[k].color = i.value; registrarTipos(); } await guardarCfg(); pintarRegistros(); });
+    $('#cNuevo').onclick = () => { leer(); UNI.cfg = c; guardarUni(); editorTipo(); };
+    $('#cOk').onclick = async () => { leer(); UNI.cfg = c; UNI.mod = Date.now(); await guardarUni(); await cargarUni(); pintarUni(); cerrarSheet(); vista('reg'); toast('Configuración guardada'); };
     $('#cDel').onclick = async () => { if (!(await confirmar(`¿Quitar las ${UNI.items.length} unidades de este proyecto? Los registros no se borran.`, 'Quitar'))) return pintar(); await DB.del('kv', uniKey()); UNI = null; pintarUni(); vista('reg'); toast('Unidades quitadas'); };
   };
   pintar();
@@ -2077,7 +2068,7 @@ async function iniciar() {
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
   setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '2.1 · 6-dic-2026';
+const VERSION_APP = '2.2 · 6-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
