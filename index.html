@@ -1486,7 +1486,7 @@ function resumenTxt(r) {
 }
 
 /* ================= informes ================= */
-let INF = {per: 'mes', desde: '', hasta: '', clase: 'Monitoreo arqueológico', tipos: ['pozo', 'hallazgo', 'monitoreo', 'punto'], mapa: true, fotos: true, estrat: true};
+let INF = {per: 'mes', desde: '', hasta: '', clase: 'Monitoreo arqueológico', tipos: ['pozo', 'hallazgo', 'monitoreo', 'punto'], mapa: true, fotos: true, estrat: true, agrupar: true, uni: null};
 const CLASES = {'Monitoreo arqueológico': ['monitoreo', 'hallazgo', 'punto'], 'Prospección arqueológica': ['pozo', 'hallazgo', 'punto'], 'Seguimiento ambiental': ['ambiental', 'punto'], get 'General'() { return Object.keys(TIPOS); }};
 function rangoInf() {
   const n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
@@ -1496,7 +1496,7 @@ function rangoInf() {
   if (INF.per === 'rango') return [INF.desde ? new Date(INF.desde + 'T00:00').getTime() : 0, INF.hasta ? new Date(INF.hasta + 'T00:00').getTime() + 864e5 : 9e15];
   return [0, 9e15];
 }
-async function registrosInf() { const [a, b] = rangoInf(); return (await DB.all('records')).filter(r => r.proj === PROY.id && INF.tipos.includes(r.tipo) && r.fecha >= a && r.fecha < b).sort((x, y) => x.fecha - y.fecha); }
+async function registrosInf() { const [a, b] = rangoInf(); return (await DB.all('records')).filter(r => r.proj === PROY.id && (INF.uni ? r.uni === INF.uni : INF.tipos.includes(r.tipo) && r.fecha >= a && r.fecha < b)).sort((x, y) => x.fecha - y.fecha); }
 async function vistaInformes() {
   const rs = await registrosInf(), ch = (k, o, act) => `<div class="chips" data-k="${k}">${o.map(([v, t]) => `<button class="chip ${act(v) ? 'on' : ''}" data-v="${v}">${t}</button>`).join('')}</div>`;
   const nPos = rs.filter(r => r.tipo === 'pozo' && r.d.resultado === 'Positivo').length, nFot = rs.reduce((s, r) => s + r.fotos.length, 0), hrs = rs.filter(r => r.tipo === 'monitoreo').reduce((s, r) => s + (+r.d.horas || 0), 0);
@@ -1505,10 +1505,11 @@ async function vistaInformes() {
       <span class="lbl">Registros que incluye</span>${ch('tipos', Object.entries(TIPOS).map(([k, t]) => [k, t.n]), v => INF.tipos.includes(v))}</div>
     <div class="card"><b>2. Periodo</b>${ch('per', [['hoy', 'Hoy'], ['semana', 'Esta semana'], ['mes', 'Este mes'], ['todo', 'Todo'], ['rango', 'Escoger fechas']], v => v === INF.per)}
       ${INF.per === 'rango' ? `<div class="row" style="margin-top:10px"><div><span class="lbl">Desde</span><input class="f" type="date" id="iDes" value="${INF.desde}"></div><div><span class="lbl">Hasta</span><input class="f" type="date" id="iHas" value="${INF.hasta}"></div></div>` : ''}</div>
-    <div class="card"><b>3. Contenido</b>${ch('inc', [['mapa', 'Mapa de ubicación'], ['fotos', 'Registro fotográfico'], ['estrat', 'Estratigrafía de pozos']], v => INF[v])}</div>
+    <div class="card"><b>3. Contenido</b>${ch('inc', [['mapa', 'Mapa de ubicación'], ['fotos', 'Registro fotográfico'], ['estrat', 'Estratigrafía de pozos'], ...(UNI && UNI.items.length ? [['agrupar', 'Fotos agrupadas por ' + UNI.cfg.nombre.toLowerCase()]] : [])], v => INF[v])}</div>
     <div class="kpi"><div><b>${rs.length}</b>registros</div><div><b>${nPos}</b>pozos positivos</div><div><b>${nf(hrs, 1)}</b>horas de monitoreo</div><div><b>${nFot}</b>fotos</div></div>
     <div class="bar" style="margin-top:14px"><button class="btn" id="iWord" style="flex:1 1 220px" ${rs.length ? '' : 'disabled'}>Generar informe Word</button></div>
     <div class="bar" style="margin-top:10px"><button class="btn ghost" id="iXls" style="flex:1" ${rs.length ? '' : 'disabled'}>Excel de datos</button><button class="btn ghost" id="iKml" style="flex:1" ${rs.length ? '' : 'disabled'}>KML Google Earth</button></div>
+    <div class="bar" style="margin-top:10px"><button class="btn ghost" id="iZip" style="flex:1" ${nFot ? '' : 'disabled'}>Fotos en carpetas${UNI && UNI.items.length ? ' por ' + esc(UNI.cfg.nombre.toLowerCase()) : ''} (.zip)</button></div>
     <h3>Equipo de trabajo</h3>
     <div class="card"><p class="muted" style="margin-top:0">Cada trabajador envía sus registros como archivo (WhatsApp, correo o cable). Quien lo recibe lo carga y se unen sin duplicarse.</p>
       <div class="bar"><button class="btn alt" id="iEnv" style="flex:1">Enviar registros</button><button class="btn ghost" id="iRec" style="flex:1">Recibir registros</button></div></div>`;
@@ -1519,6 +1520,7 @@ async function vistaInformes() {
   $('#iWord').onclick = () => trabajo('Armando el informe…', informeWord);
   $('#iXls').onclick = () => trabajo('Preparando Excel…', exportarExcel);
   $('#iKml').onclick = () => trabajo('Preparando KML…', exportarKml);
+  $('#iZip').onclick = () => trabajo('Empaquetando fotos…', exportarFotosZip);
   $('#iEnv').onclick = () => trabajo('Empaquetando registros…', exportarPaquete);
   $('#iRec').onclick = () => $('#filePkg').click();
 }
@@ -1607,7 +1609,7 @@ const dataUrlBytes = u => { const b = atob(u.split(',')[1]); const a = new Uint8
 async function informeWord() {
   const rs = await registrosInf(); if (!rs.length) return toast('No hay registros en ese periodo');
   const D = docxB(), [a, b] = rangoInf(), per = INF.per === 'todo' ? `${fFecha(rs[0].fecha)} a ${fFecha(rs[rs.length - 1].fecha)}` : `${fFecha(Math.max(a, rs[0].fecha))} a ${fFecha(Math.min(b - 1, rs[rs.length - 1].fecha))}`;
-  const [eE, eN] = ejeNombres(), titulo = INF.clase === 'General' ? 'Informe general de campo' : 'Informe de ' + INF.clase.toLowerCase();
+  const [eE, eN] = ejeNombres(), uSolo = INF.uni ? uniPorId(INF.uni) : null, titulo = uSolo ? `Informe de ${UNI.cfg.nombre.toLowerCase()} ${uSolo.codigo}${uSolo.nombre ? ' ' + uSolo.nombre : ''}` : INF.clase === 'General' ? 'Informe general de campo' : 'Informe de ' + INF.clase.toLowerCase();
   if (CFG.logo) { const im = new Image(); im.src = CFG.logo; await im.decode().catch(() => {}); const h = 1.8, w = Math.min(6, h * (im.width / im.height || 1)); D.add(D.p(D.img(dataUrlBytes(CFG.logo), CFG.logo.includes('png') ? 'png' : 'jpeg', w, h), {jc: 'center'})); }
   if (CFG.empresa) D.add(D.p(D.run(CFG.empresa, {b: 1, sz: 22}), {jc: 'center', af: 60}));
   D.add(D.p(D.run(titulo.toUpperCase(), {b: 1, sz: 32, c: D.hex}), {jc: 'center', bf: 120, af: 200}));
@@ -1642,7 +1644,7 @@ async function informeWord() {
   if (pu.length) { S('Registros generales'); D.add(D.tabla(['Código', 'Fecha', eE, eN, 'Título', 'Descripción'], pu.map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, r.d.titulo || '', r.d.obs || '']; }), [1, 1, 1.4, 1.4, 1.6, 3])); }
   Object.entries(TIPOS).filter(([k, t]) => t.extra && por(k).length).forEach(([k, t]) => { S(t.n); const cs = (t.campos || []).slice(0, 7);
     D.add(D.tabla(['Código', 'Fecha', eE, eN, ...cs.map(c => c.l + (c.u ? ` (${c.u})` : ''))], por(k).map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, ...cs.map(c => { const v = r.d[c.k]; return v == null ? '' : Array.isArray(v) ? v.join(', ') : c.t === 'num' ? String(+v).replace('.', ',') : c.t === 'date' ? fFecha(new Date(v + 'T12:00')) : String(v); })]; }), [1, 1, 1.3, 1.3, ...cs.map(c => c.t === 'text' ? 2 : 1.1)])); });
-  if (UNI && UNI.items.length) { await cargarUni(); D.h1(`${sec++}. Seguimiento de ${UNI.cfg.nombre.toLowerCase()}s`);
+  if (UNI && UNI.items.length && !INF.uni) { await cargarUni(); D.h1(`${sec++}. Seguimiento de ${UNI.cfg.nombre.toLowerCase()}s`);
     const tot = {}; UNI.items.forEach(u => { const e = estadoUni(u); tot[e] = (tot[e] || 0) + 1; });
     D.add(D.p(`De ${UNI.items.length} ${UNI.cfg.nombre.toLowerCase()}s, ${tot.verde || 0} están completas, ${tot.amarillo || 0} incompletas y ${tot.gris || 0} sin registros.${UNI.cfg.req.length ? ' Cada una debe tener: ' + UNI.cfg.req.map(tipoN).join(', ').toLowerCase() + '.' : ''}`, {jc: 'both'}));
     const todos = await DB.all('records'), nreg = id => todos.filter(r => r.uni === id).length;
@@ -1650,11 +1652,17 @@ async function informeWord() {
     const obs = UNI.items.filter(u => u.obs); if (obs.length) D.add(D.tabla(['Código', 'Observaciones'], obs.map(u => [u.codigo, u.obs]), [1, 5])); }
   // fotos
   if (INF.fotos) { const fl = []; for (const r of rs) for (const id of r.fotos) { const p = await DB.get('photos', id); if (p) fl.push([r, p]); }
-    if (fl.length) { D.h1(`${sec++}. Registro fotográfico`); const filas = [];
-      for (let i = 0; i < fl.length; i += 2) { const row = []; for (const [r, p] of fl.slice(i, i + 2)) { const w = 8.2, h = Math.min(8.2, w * p.h / p.w), ww = h * p.w / p.h, [x, y] = coordTxt(r), n = fl.indexOf(fl.find(z => z[1] === p)) + 1;
-          row.push(D.p(D.img(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', ww, h), {jc: 'center', af: 40}) + D.p([D.run(`Foto ${n}. `, {b: 1, sz: 16}), D.run((p.desc ? `${r.codigo}. ${p.desc}` : `${r.codigo} – ${tipoN(r.tipo)}. ${resumenTxt(r)}`).slice(0, 400), {sz: 16})], {jc: 'center', af: 20}) + D.p(D.run(`${fFecha(p.fecha)} ${fHora(p.fecha)}${x ? ` · ${CRS[PROY.crs].geo ? '' : 'E '}${x} ${CRS[PROY.crs].geo ? '' : 'N '}${y}` : ''}`, {sz: 15, c: '666666'}), {jc: 'center', af: 60})); }
-        if (row.length < 2) row.push(D.p('')); filas.push(row); }
-      D.add(D.tabla(null, filas, [1, 1])); } }
+    if (fl.length) { D.h1(`${sec++}. Registro fotográfico`); let n = 0;
+      const tablaFotos = async lista => { const filas = [];
+        for (let i = 0; i < lista.length; i += 2) { const row = []; for (const [r, p] of lista.slice(i, i + 2)) { const w = 8.2, h = Math.min(8.2, w * p.h / p.w), ww = h * p.w / p.h, [x, y] = coordTxt(r); n++;
+            row.push(D.p(D.img(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', ww, h), {jc: 'center', af: 40}) + D.p([D.run(`Foto ${n}. `, {b: 1, sz: 16}), D.run((p.desc ? `${r.codigo}. ${p.desc}` : `${r.codigo} – ${tipoN(r.tipo)}. ${resumenTxt(r)}`).slice(0, 400), {sz: 16})], {jc: 'center', af: 20}) + D.p(D.run(`${fFecha(p.fecha)} ${fHora(p.fecha)}${x ? ` · ${CRS[PROY.crs].geo ? '' : 'E '}${x} ${CRS[PROY.crs].geo ? '' : 'N '}${y}` : ''}`, {sz: 15, c: '666666'}), {jc: 'center', af: 60})); }
+          if (row.length < 2) row.push(D.p('')); filas.push(row); }
+        D.add(D.tabla(null, filas, [1, 1])); };
+      if (UNI && UNI.items.length && INF.agrupar && !INF.uni) { const sec0 = sec - 1; let k = 1;
+        const grupos = UNI.items.map(u => [u, fl.filter(([r]) => r.uni === u.id)]).filter(([, l]) => l.length), sueltas = fl.filter(([r]) => !r.uni || !uniPorId(r.uni));
+        for (const [u, l] of grupos) { D.h2(`${sec0}.${k++}. ${u.codigo}${u.nombre ? ' · ' + u.nombre : ''}`); await tablaFotos(l); }
+        if (sueltas.length) { D.h2(`${sec0}.${k++}. Fotos sin ${UNI.cfg.nombre.toLowerCase()}`); await tablaFotos(sueltas); } }
+      else await tablaFotos(fl); } }
   D.h1(`${sec++}. Conclusiones y recomendaciones`);
   D.add(D.p(D.run('[Redactar conclusiones y recomendaciones del periodo]', {i: 1, c: '888888'})));
   D.add(D.p('', {af: 600}));
@@ -1664,6 +1672,16 @@ async function informeWord() {
   descargar(new Blob([await D.zip(titulo).arrayBuffer()], {type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}), nomArch(titulo + ' ' + isoDia(Date.now())) + '.docx');
 }
 
+/* --- fotos en carpetas (.zip) --- */
+async function exportarFotosZip() {
+  const rs = await registrosInf(), files = [], limpio = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w\- .]+/g, '').trim().replace(/\s+/g, '_').slice(0, 60), usados = new Set();
+  for (const r of rs) { const u = r.uni && UNI ? uniPorId(r.uni) : null, carpeta = UNI && UNI.items.length ? (u ? limpio(u.codigo + (u.nombre ? ' ' + u.nombre : '')) : 'Sin_' + limpio(UNI.cfg.nombre.toLowerCase())) : limpio(tipoN(r.tipo));
+    let i = 0; for (const id of r.fotos) { const p = await DB.get('photos', id); if (!p) continue; i++;
+      let nom = `${carpeta}/${limpio(r.codigo)}_${i}${p.desc ? '_' + limpio(p.desc).slice(0, 40) : ''}.jpg`; while (usados.has(nom)) nom = nom.replace(/\.jpg$/, '_b.jpg'); usados.add(nom);
+      files.push({name: nom, data: new Uint8Array(await p.blob.arrayBuffer())}); } }
+  if (!files.length) return toast('No hay fotos en ese periodo');
+  descargar(new Blob([await zipCrear(files).arrayBuffer()], {type: 'application/zip'}), nomArch((INF.uni ? (uniPorId(INF.uni)?.codigo || '') + ' ' : '') + 'fotos ' + isoDia(Date.now())) + '.zip');
+}
 /* --- Excel (.xlsx) --- */
 function xlsxCrear(hojas) { // [{nombre, filas:[[...]]}]
   const col = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
@@ -1814,7 +1832,8 @@ async function fichaUni(id) {
   const fila = r => `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fFecha(r.fecha)}${r.autor ? ' · ' + esc(r.autor) : ''}</small><small>${esc(resumenTxt(r))}</small></span></button>`;
   abrirSheet(`<div class="hd"><span class="dot" style="width:18px;height:18px;border-radius:50%;background:${colEst(e)}"></span><h2>${esc(u.codigo)}${u.nombre ? ' · ' + esc(u.nombre) : ''}</h2><button class="x2" onclick="cerrarSheet()" aria-label="Cerrar">×</button></div>
     <p class="muted" style="margin:-2px 0 10px">${esc(UNI.cfg.nombre)} · <b style="color:${colEst(e)}">${EST[e][1]}</b> · ${nf(areaPol(u.ring), 0)} m²</p>
-    <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" id="fIr">Ir aquí</button><button class="btn sm ghost" id="fVer">Ver en el mapa</button><button class="btn sm ghost" id="fNom">Cambiar nombre</button></div>
+    <div class="bar" style="margin-bottom:8px"><button class="btn sm alt" id="fFoto">📷 Foto rápida</button><button class="btn sm ghost" id="fIr">Ir aquí</button><button class="btn sm ghost" id="fVer">Ver en el mapa</button><button class="btn sm ghost" id="fNom">Cambiar nombre</button></div>
+    <div class="bar" style="margin-bottom:12px"><button class="btn sm ghost" id="fInf">Informe Word de esta ${esc(UNI.cfg.nombre.toLowerCase())}</button><button class="btn sm ghost" id="fZip">Fotos (.zip)</button></div>
     ${req.length ? `<div class="card"><b>Lo que debe tener cada ${esc(nom)}</b>${req.map(t => { const x = regsUni(u, t); return `<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line)"><span class="dot" style="flex:none;width:14px;height:14px;border-radius:50%;background:${colorTipo(t)}"></span><span style="flex:3"><b>${esc(tipoN(t))}</b><br><small class="muted">${x.length ? `✓ ${x.length} registro${x.length > 1 ? 's' : ''} · último ${esc(x[0].codigo)} del ${fFecha(x[0].fecha)}` : 'Falta'}</small></span><button class="btn sm ${x.length ? 'ghost' : 'alt'}" data-nt="${t}" style="flex:none">+ ${x.length ? 'Otro' : 'Crear'}</button></div>`; }).join('')}</div>` : `<div class="card"><p class="muted" style="margin:0">Aún no has escogido qué registros debe tener cada ${esc(nom)}. Hazlo en <a href="#" onclick="configUni();return false">Configurar</a>.</p></div>`}
     <div class="card"><b>Registros de esta ${esc(nom)} (${rs.length})</b><div class="list" style="margin-top:8px">${rs.map(fila).join('') || '<p class="muted">Aún no tiene registros.</p>'}</div>
       <span class="lbl">Agregar otro registro</span><div class="chips">${Object.entries(TIPOS).filter(([k]) => !req.includes(k)).map(([k, t]) => `<button class="chip" data-nt="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${esc(t.n)}</button>`).join('')}</div>
@@ -1825,6 +1844,9 @@ async function fichaUni(id) {
   $('#fVer').onclick = () => { cerrarSheet(); vista('mapa'); MAP.fitBounds(L.latLngBounds(u.ring.map(([x, y]) => [y, x])), {maxZoom: 19, padding: [40, 40]}); };
   $('#fNom').onclick = async () => { const n = await pedirTexto('Nombre de ' + u.codigo, u.nombre); if (n === null) return; u.nombre = n; await sv(); pintarUni(); fichaUni(id); };
   $('#sheetIn').querySelectorAll('[data-nt]').forEach(b => b.onclick = async () => { await nuevoRegistro(b.dataset.nt, id); });
+  $('#fFoto').onclick = async () => { await nuevoRegistro('punto', id); ED.d.titulo = 'Registro fotográfico ' + u.codigo; rehacerCampos(); $('#filePhoto').click(); };
+  const solo = async fn => { if (!rs.length) return toast('Esta ' + nom + ' aún no tiene registros'); INF.uni = id; try { await trabajo('Preparando…', fn); } finally { INF.uni = null; } };
+  $('#fInf').onclick = () => solo(informeWord); $('#fZip').onclick = () => solo(exportarFotosZip);
 }
 async function marcarPorRegistro() {}
 
@@ -2068,7 +2090,7 @@ async function iniciar() {
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
   setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '2.2 · 6-dic-2026';
+const VERSION_APP = '2.3 · 6-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
