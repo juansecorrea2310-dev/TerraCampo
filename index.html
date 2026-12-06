@@ -966,9 +966,9 @@ function crsDePrj(t) {
 }
 function crsChips(sel, id, sinGeo) {
   const grupos = {}; Object.entries(CRS).forEach(([k, c]) => { if (sinGeo && c.geo) return; (grupos[c.g] = grupos[c.g] || []).push([k, c]); });
-  return `<div id="${id}">${Object.entries(grupos).map(([g, cs]) => `<span class="lbl">${esc(g)}</span><div class="chips">${cs.map(([k, c]) => `<button class="chip ${k === sel ? 'on' : ''}" data-k="${k}">${esc(c.n.replace(/^Datum Bogotá 1975 · /, ''))}</button>`).join('')}</div>`).join('')}</div>`;
+  return `<select class="f" id="${id}" style="margin-top:10px">${Object.entries(grupos).map(([g, cs]) => `<optgroup label="${esc(g)}">${cs.map(([k, c]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</optgroup>`).join('')}</select>`;
 }
-function enlazarCrs(id, cb) { $('#' + id).onclick = e => { const b = e.target.closest('.chip'); if (!b) return; $('#' + id).querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); cb(b.dataset.k); }; }
+function enlazarCrs(id, cb) { $('#' + id).onchange = e => cb(e.target.value); }
 function sugerenciaHtml() {
   if (!GPS.pos) return '<p class="muted" style="margin:6px 0 0">Activa el GPS para recomendarte el origen según tu ubicación.</p>';
   const o = origenSugerido(GPS.pos.lon), u = utmSugerida(GPS.pos.lon);
@@ -1402,9 +1402,12 @@ async function guardarRegistro() {
   if (ED.tipo === 'pozo' && !ED.d.resultado) return toast('Marca si el pozo fue positivo o negativo');
   if (ED.tipo === 'ambiental' && !ED.d.ficha) return toast('Escoge la ficha del PMA');
   if (CFG.usuario !== ED.autor && ED.autor && !CFG.usuario) { CFG.usuario = ED.autor; guardarCfg(); }
-  const r = structuredClone(ED); delete r.nuevo; r.mod = Date.now(); await DB.put('records', r);
+  const r = structuredClone(ED); delete r.nuevo; r.mod = Date.now(); await DB.put('records', r); await limpiarFotos();
   cerrarSheet(); ED = null; await refrescar(); toast('Registro ' + r.codigo + ' guardado');
 }
+/* fotos que ya no pertenecen a ningún registro guardado (quitadas o de registros cancelados) */
+async function limpiarFotos() { try { const usadas = new Set((await DB.all('records')).flatMap(r => r.fotos)), enEd = new Set(ED ? ED.fotos : []);
+  for (const p of await DB.all('photos')) if (!usadas.has(p.id) && !enEd.has(p.id)) await DB.del('photos', p.id); } catch (e) { console.error(e); } }
 /* --- fotos: compresión y estampado --- */
 async function agregarFotos(files) {
   if (!ED) return;
@@ -1713,7 +1716,7 @@ function ajProyecto() {
     <div class="bar"><button class="btn" id="pOk" style="flex:1">Guardar</button><button class="btn ghost" onclick="panelProyectos()">Cambiar de proyecto</button></div>
     ${PROYS.length > 1 ? '<button class="btn bad sm" id="pDel" style="margin-top:16px">Borrar este proyecto</button>' : ''}`);
   let crs = PROY.crs; enlazarCrs('pCrs', k => crs = k);
-  $('#pSug').onclick = e => { const b = e.target.closest('[data-usar]'); if (!b) return; crs = b.dataset.usar; $('#pCrs').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x.dataset.k === crs)); toast('Escogido: ' + CRS[crs].n + '. Toca Guardar.'); };
+  $('#pSug').onclick = e => { const b = e.target.closest('[data-usar]'); if (!b) return; crs = b.dataset.usar; $('#pCrs').value = crs; toast('Escogido: ' + CRS[crs].n + '. Toca Guardar.'); };
   $('#pOk').onclick = async () => { Object.assign(PROY, {nombre: $('#pNom').value.trim() || PROY.nombre, contrato: $('#pCon').value.trim(), ubicacion: $('#pUbi').value.trim(), crs, prefijos: Object.fromEntries([...document.querySelectorAll('[data-pre]')].map(i => [i.dataset.pre, i.value.trim() || TIPOS[i.dataset.pre].pre]))}); await guardarProys(); aplicarTema(); cerrarSheet(); vistaAjustes(); toast('Proyecto guardado'); };
   if ($('#pDel')) $('#pDel').onclick = async () => { if (!(await confirmar(`¿Borrar "${PROY.nombre}" con todos sus registros, fotos y capas?`, 'Borrar todo'))) return ajProyecto();
     for (const r of (await DB.all('records')).filter(r => r.proj === PROY.id)) { for (const f of r.fotos) await DB.del('photos', f); await DB.del('records', r.id); }
@@ -1799,8 +1802,9 @@ async function iniciar() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', aplicarTema);
   document.addEventListener('gps', () => { if (ED && $('#eGps') && ED.lat == null && GPS.pos && ED.nuevo) { Object.assign(ED, {lat: GPS.pos.lat, lon: GPS.pos.lon, acc: GPS.pos.acc}); pintarGpsForm(); } });
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
+  setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '1.2 · 5-dic-2026';
+const VERSION_APP = '1.4 · 5-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
