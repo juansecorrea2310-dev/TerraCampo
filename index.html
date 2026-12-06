@@ -1684,15 +1684,39 @@ async function importarPaquete(o) {
 /* ================= proyectos ================= */
 function panelProyectos() {
   abrirSheet(`<div class="hd"><h2>Proyectos</h2><button class="x2" onclick="cerrarSheet()">×</button></div>
-    <div class="list">${PROYS.map(p => `<button class="it" style="width:100%;text-align:left" data-p="${p.id}"><span class="dot" style="background:${p.id === PROY.id ? 'var(--acc)' : 'var(--line)'}"></span><span class="tx"><b>${esc(p.nombre)}</b><small>${esc([p.contrato, p.ubicacion].filter(Boolean).join(' · ') || CRS[p.crs].n)}</small></span>${p.id === PROY.id ? '<span class="tag">Abierto</span>' : ''}</button>`).join('')}</div>
-    <button class="btn alt" style="width:100%" id="pNuevo">+ Nuevo proyecto</button>`);
-  $('#sheetIn').querySelectorAll('[data-p]').forEach(b => b.onclick = async () => { PROY = PROYS.find(p => p.id === b.dataset.p); await DB.put('kv', PROY.id, 'proy'); cerrarSheet(); await refrescar(); verTodo(); toast('Proyecto: ' + PROY.nombre); });
-  $('#pNuevo').onclick = async () => { const n = await pedirTexto('Nombre del proyecto'); if (!n) return; const p = {id: uid(), nombre: n, contrato: '', ubicacion: '', crs: PROY?.crs || 'CTM12', creado: Date.now()}; PROYS.push(p); await guardarProys(); PROY = p; await DB.put('kv', p.id, 'proy'); cerrarSheet(); await refrescar(); ajProyecto(); };
+    <p class="muted" style="margin-top:0">Toca un proyecto para abrirlo.</p>
+    <div class="list">${PROYS.map(p => `<div class="it"><span class="dot" style="background:${p.id === PROY.id ? 'var(--acc)' : 'var(--line)'}"></span><button class="tx" data-p="${p.id}" style="border:0;background:none;text-align:left;padding:0"><b>${esc(p.nombre)}</b> ${p.id === PROY.id ? '<span class="tag">Abierto</span>' : ''}<small>${esc([p.contrato, p.ubicacion].filter(Boolean).join(' · ') || CRS[p.crs].n)}</small></button>
+      <button class="btn sm ghost" data-ed="${p.id}" style="flex:none">Editar</button><button class="btn sm bad" data-del="${p.id}" style="flex:none" aria-label="Borrar proyecto">Borrar</button></div>`).join('')}</div>
+    <button class="btn alt" style="width:100%" id="pNuevo">+ Nuevo proyecto</button>
+    <button class="btn ghost" style="width:100%;margin-top:10px" onclick="cargarDemo()">Cargar proyecto de demostración</button>`);
+  const abrir = async id => { PROY = PROYS.find(p => p.id === id); await DB.put('kv', PROY.id, 'proy'); await refrescar(); verTodo(); };
+  $('#sheetIn').querySelectorAll('[data-p]').forEach(b => b.onclick = async () => { await abrir(b.dataset.p); cerrarSheet(); toast('Proyecto: ' + PROY.nombre); });
+  $('#sheetIn').querySelectorAll('[data-ed]').forEach(b => b.onclick = async () => { if (b.dataset.ed !== PROY.id) await abrir(b.dataset.ed); ajProyecto(true); });
+  $('#sheetIn').querySelectorAll('[data-del]').forEach(b => b.onclick = () => borrarProyecto(b.dataset.del, panelProyectos));
+  $('#pNuevo').onclick = async () => { const n = await pedirTexto('Nombre del proyecto'); if (!n) return; const p = {id: uid(), nombre: n, contrato: '', ubicacion: '', crs: PROY?.crs || 'CTM12', creado: Date.now()}; PROYS.push(p); await guardarProys(); PROY = p; await DB.put('kv', p.id, 'proy'); await refrescar(); ajProyecto(true); };
+}
+async function cargarDemo() {
+  const ya = PROYS.find(p => p.id.startsWith('demo-')); if (ya) { PROY = ya; await DB.put('kv', ya.id, 'proy'); cerrarSheet(); await refrescar(); verTodo(); return toast('La demostración ya estaba cargada: la abrí'); }
+  toast('Descargando la demostración…', 30000);
+  try { const o = await (await fetch('demo.tcampo', {cache: 'no-store'})).json(); await importarPaquete(o); cerrarSheet(); vista('mapa'); verTodo(); }
+  catch (e) { toast('No se pudo descargar la demostración. Revisa la conexión a internet.', 4000); }
+}
+async function borrarProyecto(id, volver) {
+  const p = PROYS.find(x => x.id === id), rs = (await DB.all('records')).filter(r => r.proj === id);
+  if (!(await confirmar(`¿Borrar "${p.nombre}"? Se borran sus ${rs.length} registros, fotos y capas. No se puede deshacer.`, 'Borrar proyecto'))) return volver && volver();
+  for (const r of rs) { for (const f of r.fotos) await DB.del('photos', f); await DB.del('records', r.id); }
+  for (const l of (await DB.all('layers')).filter(l => l.proj === id)) await DB.del('layers', l.id);
+  PROYS = PROYS.filter(x => x.id !== id);
+  if (!PROYS.length) PROYS.push({id: uid(), nombre: 'Nuevo proyecto', contrato: '', ubicacion: '', crs: p.crs, creado: Date.now()});
+  if (PROY.id === id) PROY = PROYS[0];
+  await guardarProys(); await DB.put('kv', PROY.id, 'proy'); await refrescar(); toast('Proyecto borrado');
+  if (volver) volver();
 }
 
 /* ================= ajustes ================= */
 const MENU_AJ = [
-  ['ajProyecto', 'Proyecto', 'Nombre, contrato, ubicación, sistema de coordenadas y códigos'],
+  ['ajProyecto', 'Proyecto abierto', 'Editar nombre, contrato, ubicación, coordenadas y códigos'],
+  ['panelProyectos', 'Mis proyectos', 'Abrir, crear, editar o borrar proyectos'],
   ['ajUsuario', 'Mi nombre', 'Quién firma los registros en este celular'],
   ['ajEmpresa', 'Empresa e informes', 'Logo, empresa y profesional responsable'],
   ['ajApariencia', 'Apariencia y colores', 'Tema, colores de la app y de cada tipo de registro'],
@@ -1704,9 +1728,9 @@ function vistaAjustes() {
   $('#ajPad').innerHTML = `<h2>Ajustes</h2><div class="list">${MENU_AJ.map(([f, t, s]) => `<button class="it" style="width:100%;text-align:left" onclick="${f}()"><span class="tx"><b>${t}</b><small>${s}</small></span><span style="font-size:22px;color:var(--soft)">›</span></button>`).join('')}</div>
     <p class="muted" style="text-align:center;margin-top:20px">TerraCampo ${VERSION_APP} · funciona sin internet · los datos quedan en este dispositivo</p>`;
 }
-const hdr = t => `<div class="hd"><button class="x2" onclick="cerrarSheet();vistaAjustes()" aria-label="Volver">‹</button><h2>${t}</h2></div>`;
-function ajProyecto() {
-  abrirSheet(hdr('Proyecto') + `<div class="card">
+const hdr = (t, lista) => `<div class="hd"><button class="x2" onclick="${lista ? 'panelProyectos()' : 'cerrarSheet();vistaAjustes()'}" aria-label="Volver">‹</button><h2>${t}</h2></div>`;
+function ajProyecto(desdeLista) {
+  abrirSheet(hdr('Proyecto', desdeLista) + `<div class="card">
     <span class="lbl" style="margin-top:0">Nombre</span><input class="f" id="pNom" value="${esc(PROY.nombre)}">
     <span class="lbl">Contrato / número</span><input class="f" id="pCon" value="${esc(PROY.contrato || '')}">
     <span class="lbl">Ubicación (municipio, departamento)</span><input class="f" id="pUbi" value="${esc(PROY.ubicacion || '')}"></div>
@@ -1714,14 +1738,11 @@ function ajProyecto() {
     <div id="pSug">${sugerenciaHtml()}</div>${crsChips(PROY.crs, 'pCrs')}</div>
     <div class="card"><b>Prefijos de código</b><div class="cols" style="margin-top:6px">${Object.entries(TIPOS).map(([k, t]) => `<div><span class="lbl">${t.n}</span><input class="f" data-pre="${k}" value="${esc(PROY.prefijos?.[k] || t.pre)}"></div>`).join('')}</div></div>
     <div class="bar"><button class="btn" id="pOk" style="flex:1">Guardar</button><button class="btn ghost" onclick="panelProyectos()">Cambiar de proyecto</button></div>
-    ${PROYS.length > 1 ? '<button class="btn bad sm" id="pDel" style="margin-top:16px">Borrar este proyecto</button>' : ''}`);
+    <button class="btn bad sm" id="pDel" style="margin-top:16px">Borrar este proyecto</button>`);
   let crs = PROY.crs; enlazarCrs('pCrs', k => crs = k);
   $('#pSug').onclick = e => { const b = e.target.closest('[data-usar]'); if (!b) return; crs = b.dataset.usar; $('#pCrs').value = crs; toast('Escogido: ' + CRS[crs].n + '. Toca Guardar.'); };
-  $('#pOk').onclick = async () => { Object.assign(PROY, {nombre: $('#pNom').value.trim() || PROY.nombre, contrato: $('#pCon').value.trim(), ubicacion: $('#pUbi').value.trim(), crs, prefijos: Object.fromEntries([...document.querySelectorAll('[data-pre]')].map(i => [i.dataset.pre, i.value.trim() || TIPOS[i.dataset.pre].pre]))}); await guardarProys(); aplicarTema(); cerrarSheet(); vistaAjustes(); toast('Proyecto guardado'); };
-  if ($('#pDel')) $('#pDel').onclick = async () => { if (!(await confirmar(`¿Borrar "${PROY.nombre}" con todos sus registros, fotos y capas?`, 'Borrar todo'))) return ajProyecto();
-    for (const r of (await DB.all('records')).filter(r => r.proj === PROY.id)) { for (const f of r.fotos) await DB.del('photos', f); await DB.del('records', r.id); }
-    for (const l of (await DB.all('layers')).filter(l => l.proj === PROY.id)) await DB.del('layers', l.id);
-    PROYS = PROYS.filter(p => p.id !== PROY.id); PROY = PROYS[0]; await guardarProys(); await DB.put('kv', PROY.id, 'proy'); await refrescar(); vistaAjustes(); toast('Proyecto borrado'); };
+  $('#pOk').onclick = async () => { Object.assign(PROY, {nombre: $('#pNom').value.trim() || PROY.nombre, contrato: $('#pCon').value.trim(), ubicacion: $('#pUbi').value.trim(), crs, prefijos: Object.fromEntries([...document.querySelectorAll('[data-pre]')].map(i => [i.dataset.pre, i.value.trim() || TIPOS[i.dataset.pre].pre]))}); await guardarProys(); aplicarTema(); if (!desdeLista) { cerrarSheet(); vistaAjustes(); } toast('Proyecto guardado'); if (desdeLista) panelProyectos(); };
+  $('#pDel').onclick = () => borrarProyecto(PROY.id, () => desdeLista ? panelProyectos() : (cerrarSheet(), vistaAjustes()));
 }
 function ajUsuario() {
   abrirSheet(hdr('Mi nombre') + `<div class="card"><span class="lbl" style="margin-top:0">Nombre de quien usa este celular</span><input class="f" id="uNom" value="${esc(CFG.usuario)}" placeholder="Ej.: Juan Pérez"><p class="muted">Aparece en cada registro y en los archivos que envías al equipo.</p></div><button class="btn" style="width:100%" id="uOk">Guardar</button>`);
@@ -1772,6 +1793,7 @@ async function ajDatos() {
   abrirSheet(hdr('Copias y datos') + `<div class="card"><b>${esc(PROY.nombre)}</b><p class="muted" style="margin:4px 0">${rs.length} registros · ${nf_} fotos · ${uso}</p></div>
     <div class="card"><b>Copia completa del proyecto</b><p class="muted" style="margin:4px 0 10px">Incluye registros, fotos y capas. Guárdala en Drive o envíala por correo; sirve para pasar el proyecto a otro celular.</p><button class="btn alt" style="width:100%" id="dCop">Hacer copia completa</button></div>
     <div class="card"><b>Restaurar o recibir</b><p class="muted" style="margin:4px 0 10px">Carga una copia o los registros que te envió un trabajador. Lo que ya tienes no se duplica.</p><button class="btn ghost" style="width:100%" onclick="$('#filePkg').click()">Cargar archivo .tcampo</button></div>
+    <div class="card"><b>Proyecto de demostración</b><p class="muted" style="margin:4px 0 10px">Carga un proyecto de ejemplo completo (registros, fotos y capas) para conocer la app. Necesita internet. Se borra como cualquier proyecto.</p><button class="btn ghost" style="width:100%" onclick="cargarDemo()">Cargar demostración</button></div>
     <div class="card"><b>Pedir almacenamiento permanente</b><p class="muted" style="margin:4px 0 10px">Le pide al navegador que no borre los datos si el celular se queda sin espacio.</p><button class="btn ghost" style="width:100%" id="dPers">Pedir</button></div>`);
   $('#dCop').onclick = () => trabajo('Preparando copia…', () => exportarPaquete(true));
   $('#dPers').onclick = async () => { const ok = navigator.storage?.persist ? await navigator.storage.persist() : false; toast(ok ? 'Listo: los datos quedan protegidos' : 'El navegador no lo permitió; haz copias seguido'); };
@@ -1801,10 +1823,23 @@ async function iniciar() {
   $('#fileLogo').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; CFG.logo = await logoNormal(f); await guardarCfg(); aplicarTema(); ajEmpresa(); };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', aplicarTema);
   document.addEventListener('gps', () => { if (ED && $('#eGps') && ED.lat == null && GPS.pos && ED.nuevo) { Object.assign(ED, {lat: GPS.pos.lat, lon: GPS.pos.lon, acc: GPS.pos.acc}); pintarGpsForm(); } });
+  /* botón atrás del celular: cierra la ventana o menú abierto en lugar de salir de la app */
+  history.pushState({tc: 1}, ''); let salir = 0;
+  addEventListener('popstate', () => {
+    const extra = [...document.querySelectorAll('body > .sheet.on')].filter(s => s.id !== 'sheet').pop();
+    if (extra) { (extra.querySelector('#ptNo') || {click() { extra.remove(); }}).click(); }
+    else if ($('#sheet').classList.contains('on')) { const v = $('#sheetIn').querySelector('#cNo') || $('#sheetIn').querySelector('.hd .x2[aria-label=Volver]'); v ? v.click() : cerrarSheet(); }
+    else if (MAP && MAP._popup && MAP.hasLayer(MAP._popup)) MAP.closePopup();
+    else if (VISTA !== 'mapa') vista('mapa');
+    else if (DEST) { DEST = null; actualizarDestino(); }
+    else if (Date.now() - salir < 2000) { history.back(); return; }
+    else { salir = Date.now(); toast('Toca atrás otra vez para salir', 2000); }
+    history.pushState({tc: 1}, '');
+  });
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
   setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '1.4 · 5-dic-2026';
+const VERSION_APP = '1.7 · 5-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
