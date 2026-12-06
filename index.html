@@ -856,11 +856,12 @@ const TIPOS = {
 };
 const CFG0 = {
   pri: '#8C4A2F', acc: '#2F6B4F', tema: 'auto', colores: Object.fromEntries(Object.entries(TIPOS).map(([k, v]) => [k, v.color])),
-  empresa: '', responsable: '', cargo: '', usuario: '', logo: null, estampar: true, listas: LISTAS0,
+  empresa: '', responsable: '', cargo: '', usuario: '', logo: null, estampar: true, listas: LISTAS0, tiposExtra: {},
 };
 let CFG = structuredClone(CFG0), PROY = null, PROYS = [];
 async function cargarCfg() {
-  const c = await DB.get('kv', 'cfg'); if (c) { CFG = Object.assign(structuredClone(CFG0), c); CFG.listas = Object.assign(structuredClone(LISTAS0), c.listas || {}); CFG.colores = Object.assign(structuredClone(CFG0.colores), c.colores || {}); }
+  const c = await DB.get('kv', 'cfg'); if (c) { CFG = Object.assign(structuredClone(CFG0), c); CFG.listas = Object.assign(structuredClone(LISTAS0), c.listas || {}); CFG.colores = Object.assign(structuredClone(CFG0.colores), c.colores || {}); CFG.tiposExtra = c.tiposExtra || {}; }
+  registrarTipos();
   PROYS = (await DB.get('kv', 'proys')) || [];
   if (!PROYS.length) { PROYS = [{id: uid(), nombre: 'Proyecto de ejemplo', contrato: '', ubicacion: '', crs: 'CTM12', creado: Date.now()}]; await DB.put('kv', PROYS, 'proys'); }
   const cur = await DB.get('kv', 'proy'); PROY = PROYS.find(p => p.id === cur) || PROYS[0];
@@ -877,7 +878,12 @@ function aplicarTema() {
   $('#tproj').textContent = PROY ? PROY.nombre : 'TerraCampo';
   $('#tsub').textContent = (CFG.usuario ? CFG.usuario + ' · ' : '') + (CRS[PROY?.crs]?.n || '');
 }
-const colorTipo = t => CFG.colores[t] || TIPOS[t].color;
+const colorTipo = t => CFG.colores[t] || TIPOS[t]?.color || '#777777';
+const tipoN = t => TIPOS[t]?.n || 'Registro';
+const TIPOS_BASE = Object.keys(TIPOS);
+/* tipos de registro creados por el usuario (trinchos, etc.) */
+function registrarTipos() { Object.keys(TIPOS).forEach(k => { if (!TIPOS_BASE.includes(k)) delete TIPOS[k]; });
+  Object.entries(CFG.tiposExtra || {}).forEach(([k, t]) => { TIPOS[k] = {n: t.n, pre: t.pre, color: t.color, desc: t.desc, campos: t.campos || [], extra: true}; }); }
 
 /* ================= sistemas de coordenadas de Colombia ================= */
 const ELL = {a: 6378137, f: 1 / 298.257222101};               // GRS80 (MAGNA-SIRGAS)
@@ -1236,7 +1242,7 @@ async function pintarRegistros() {
   for (const r of rs) {
     const m = L.circleMarker([r.lat, r.lon], {radius: 8, color: '#fff', weight: 2.5, fillColor: colorTipo(r.tipo), fillOpacity: 1});
     m.on('click', () => { const id = 'r' + r.id; window._dest = window._dest || {}; window._dest[id] = {lat: r.lat, lon: r.lon, nombre: r.codigo};
-      L.popup().setLatLng([r.lat, r.lon]).setContent(`<b>${esc(r.codigo)}</b> · ${esc(TIPOS[r.tipo].n)}<br><small>${fFecha(r.fecha)} ${fHora(r.fecha)} · ${esc(r.autor || '')}</small>${r.tipo === 'pozo' && r.d.resultado ? '<br>' + esc(r.d.resultado) : ''}<br><button onclick="abrirRegistro('${r.id}')">Abrir</button> <button onclick="irA(window._dest['${id}'])">Ir aquí</button>`).openOn(MAP); });
+      L.popup().setLatLng([r.lat, r.lon]).setContent(`<b>${esc(r.codigo)}</b> · ${esc(tipoN(r.tipo))}<br><small>${fFecha(r.fecha)} ${fHora(r.fecha)} · ${esc(r.autor || '')}</small>${r.tipo === 'pozo' && r.d.resultado ? '<br>' + esc(r.d.resultado) : ''}<br><button onclick="abrirRegistro('${r.id}')">Abrir</button> <button onclick="irA(window._dest['${id}'])">Ir aquí</button>`).openOn(MAP); });
     m.addTo(RECL);
   }
 }
@@ -1314,6 +1320,9 @@ const FORMS = {
   ],
 };
 let ED = null; // registro en edición
+const NOMTC = {line: 'Texto corto', text: 'Texto largo', num: 'Número', chips: 'Opciones (escoger una)', multi: 'Opciones (varias)', si: 'Sí / No', date: 'Fecha'};
+function camposDe(t) { if (FORMS[t]) return FORMS[t](); return (TIPOS[t]?.campos || []).map(c => ({k: c.k, l: c.l + (c.u ? ` (${c.u})` : ''), t: c.t === 'si' ? 'chips' : c.t, o: c.t === 'si' ? ['Sí', 'No'] : (c.o || []), extra: 1, noAdd: c.t === 'si'})); }
+const DESC = {pozo: 'Prueba de pala con estratigrafía y resultado', hallazgo: 'Material arqueológico recuperado', monitoreo: 'Acompañamiento a la maquinaria en obra', ambiental: 'Lista de chequeo del Plan de Manejo', punto: 'Foto o nota con ubicación'};
 async function siguienteCodigo(tipo) {
   const rs = (await DB.all('records')).filter(r => r.proj === PROY.id && r.tipo === tipo), pre = (PROY.prefijos?.[tipo] || TIPOS[tipo].pre) + '-';
   let mx = 0; rs.forEach(r => { const m = String(r.codigo).match(/(\d+)\s*$/); if (m) mx = Math.max(mx, +m[1]); });
@@ -1322,7 +1331,8 @@ async function siguienteCodigo(tipo) {
 function elegirTipo() {
   abrirSheet(`<div class="hd"><h2>Nuevo registro</h2><button class="x2" onclick="cerrarSheet()">×</button></div>
     <p class="muted">¿Qué vas a registrar?</p>
-    <div class="list">${Object.entries(TIPOS).map(([k, t]) => `<button class="it" style="width:100%;text-align:left" onclick="nuevoRegistro('${k}')"><span class="dot" style="background:${colorTipo(k)};width:18px;height:18px"></span><span class="tx"><b>${t.n}</b><small>${{pozo: 'Prueba de pala con estratigrafía y resultado', hallazgo: 'Material arqueológico recuperado', monitoreo: 'Acompañamiento a la maquinaria en obra', ambiental: 'Lista de chequeo del Plan de Manejo', punto: 'Foto o nota con ubicación'}[k]}</small></span></button>`).join('')}</div>`);
+    <div class="list">${Object.entries(TIPOS).map(([k, t]) => `<button class="it" style="width:100%;text-align:left" onclick="nuevoRegistro('${k}')"><span class="dot" style="background:${colorTipo(k)};width:18px;height:18px"></span><span class="tx"><b>${t.n}</b><small>${esc(DESC[k] || t.desc || (t.campos || []).map(c => c.l).slice(0, 4).join(', ') || 'Tipo de registro propio')}</small></span></button>`).join('')}</div>
+    <button class="btn ghost" style="width:100%" onclick="editorTipo()">+ Crear un tipo de registro nuevo</button>`);
 }
 async function nuevoRegistro(tipo) {
   ED = {id: uid(), proj: PROY.id, tipo, codigo: await siguienteCodigo(tipo), fecha: Date.now(), autor: CFG.usuario || '', d: {}, fotos: [], nuevo: true};
@@ -1334,7 +1344,7 @@ function campoHtml(f) {
   const v = ED.d[f.k];
   if (f.si && !f.si(ED.d)) return '';
   let h = `<span class="lbl">${esc(f.l)}</span>`;
-  if (f.t === 'chips' || f.t === 'multi') h += `<div class="chips" data-k="${f.k}" data-t="${f.t}">${f.o.map(o => `<button class="chip ${(f.t === 'multi' ? (v || []).includes(o) : v === o) ? 'on' : ''}">${esc(o)}</button>`).join('')}<button class="chip add" data-add="1">+ Otro</button></div>`;
+  if (f.t === 'chips' || f.t === 'multi') h += `<div class="chips" data-k="${f.k}" data-t="${f.t}">${f.o.map(o => `<button class="chip ${(f.t === 'multi' ? (v || []).includes(o) : v === o) ? 'on' : ''}">${esc(o)}</button>`).join('')}${f.noAdd ? '' : '<button class="chip add" data-add="1">+ Otro</button>'}</div>`;
   else if (f.t === 'num') h += `<input class="f" inputmode="decimal" data-k="${f.k}" value="${v ?? ''}">`;
   else if (f.t === 'line') h += `<input class="f" data-k="${f.k}" value="${esc(v ?? '')}">`;
   else if (f.t === 'date') h += `<input class="f" type="date" data-k="${f.k}" value="${v ?? ''}">`;
@@ -1351,7 +1361,7 @@ function nivelHtml(n, i) {
     <span class="lbl">Cantidad de material</span><input class="f" inputmode="decimal" data-n="cantidad" value="${n.cantidad ?? ''}"></div>`;
 }
 async function formulario() {
-  const t = TIPOS[ED.tipo], fs = FORMS[ED.tipo]();
+  const t = TIPOS[ED.tipo] || {n: 'Registro'}, fs = camposDe(ED.tipo);
   const fotos = await Promise.all(ED.fotos.map(id => DB.get('photos', id)));
   abrirSheet(`<div class="hd"><span class="dot" style="width:16px;height:16px;border-radius:50%;background:${colorTipo(ED.tipo)}"></span><h2>${esc(t.n)}</h2><button class="x2" onclick="cerrarSheet()" aria-label="Cerrar">×</button></div>
     <div class="card">
@@ -1383,7 +1393,9 @@ function leerCabecera() { ED.codigo = $('#eCod').value.trim() || ED.codigo; ED.a
 function enlazarCampos() {
   const box = $('#eCampos');
   box.querySelectorAll('.chips[data-k]').forEach(ch => ch.onclick = async e => { const b = e.target.closest('.chip'); if (!b) return; const k = ch.dataset.k, multi = ch.dataset.t === 'multi';
-    if (b.dataset.add) { const nv = await pedirTexto('Agregar opción'); if (!nv) return; const lk = {material: 'materiales', actividad: 'actividades', maquinaria: 'maquinaria', ficha: 'fichas', contexto: 'contextos', dimension: 'dimensiones'}[k]; if (lk && !CFG.listas[lk].includes(nv)) { CFG.listas[lk].push(nv); await guardarCfg(); } if (multi) ED.d[k] = [...(ED.d[k] || []), nv]; else ED.d[k] = nv; return rehacerCampos(); }
+    if (b.dataset.add) { const nv = await pedirTexto('Agregar opción'); if (!nv) return;
+      if (TIPOS[ED.tipo]?.extra) { const c = (CFG.tiposExtra[ED.tipo].campos || []).find(c => c.k === k); if (c && !(c.o || []).includes(nv)) { c.o = [...(c.o || []), nv]; await guardarCfg(); registrarTipos(); } }
+      const lk = {material: 'materiales', actividad: 'actividades', maquinaria: 'maquinaria', ficha: 'fichas', contexto: 'contextos', dimension: 'dimensiones'}[k]; if (lk && !CFG.listas[lk].includes(nv)) { CFG.listas[lk].push(nv); await guardarCfg(); } if (multi) ED.d[k] = [...(ED.d[k] || []), nv]; else ED.d[k] = nv; return rehacerCampos(); }
     const v = b.textContent; if (multi) { const a = ED.d[k] || []; ED.d[k] = a.includes(v) ? a.filter(x => x !== v) : [...a, v]; } else ED.d[k] = ED.d[k] === v ? undefined : v;
     rehacerCampos(); });
   box.querySelectorAll('input[data-k],textarea[data-k]').forEach(i => i.oninput = () => { ED.d[i.dataset.k] = i.inputMode === 'decimal' ? (i.value === '' ? undefined : parseFloat(i.value.replace(',', '.'))) : i.value; });
@@ -1395,7 +1407,7 @@ function enlazarCampos() {
       lv.querySelector('[data-del]').onclick = () => { ED.d.niveles.splice(+lv.dataset.i, 1); rehacerCampos(); }; });
   }
 }
-function rehacerCampos() { const y = $('#sheetIn').scrollTop; $('#eCampos').innerHTML = FORMS[ED.tipo]().map(campoHtml).join(''); enlazarCampos(); $('#sheetIn').scrollTop = y; }
+function rehacerCampos() { const y = $('#sheetIn').scrollTop; $('#eCampos').innerHTML = camposDe(ED.tipo).map(campoHtml).join(''); enlazarCampos(); $('#sheetIn').scrollTop = y; }
 function pedirTexto(t, v = '') { return new Promise(ok => { const box = document.createElement('div'); box.className = 'sheet on'; box.style.zIndex = 2500; box.innerHTML = `<div class="in"><h2>${esc(t)}</h2><input class="f" id="ptx" value="${esc(v)}"><div class="bar" style="margin-top:12px"><button class="btn" id="ptOk">Aceptar</button><button class="btn ghost" id="ptNo">Cancelar</button></div></div>`; document.body.appendChild(box); const i = box.querySelector('#ptx'); i.focus(); const fin = r => { box.remove(); ok(r); }; box.querySelector('#ptOk').onclick = () => fin(i.value.trim()); box.querySelector('#ptNo').onclick = () => fin(null); i.onkeydown = e => { if (e.key === 'Enter') fin(i.value.trim()); }; }); }
 async function guardarRegistro() {
   leerCabecera();
@@ -1432,10 +1444,10 @@ async function vistaRegistros() {
   const vis = rs.filter(r => (FILT.tipo === 'todos' || r.tipo === FILT.tipo) && (!FILT.q || (r.codigo + ' ' + (r.autor || '') + ' ' + JSON.stringify(r.d)).toLowerCase().includes(FILT.q.toLowerCase())));
   let dia = '';
   $('#regPad').innerHTML = `<h2>Registros</h2>
-    <div class="chips" id="fTipo"><button class="chip ${FILT.tipo === 'todos' ? 'on' : ''}" data-t="todos">Todos (${rs.length})</button>${Object.entries(TIPOS).map(([k, t]) => `<button class="chip ${FILT.tipo === k ? 'on' : ''}" data-t="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${t.n.split(' ')[0]} (${cnt(k)})</button>`).join('')}</div>
+    <div class="chips" id="fTipo"><button class="chip ${FILT.tipo === 'todos' ? 'on' : ''}" data-t="todos">Todos (${rs.length})</button>${Object.entries(TIPOS).map(([k, t]) => `<button class="chip ${FILT.tipo === k ? 'on' : ''}" data-t="${k}"><span class="sw" style="background:${colorTipo(k)};width:12px;height:12px;border-radius:50%"></span> ${esc(t.extra ? t.n : t.n.split(' ')[0])} (${cnt(k)})</button>`).join('')}</div>
     <input class="f" id="fQ" placeholder="Buscar por código, nombre o texto" value="${esc(FILT.q)}" style="margin:12px 0">
     <div class="list">${vis.length ? vis.map(r => { const dd = fFecha(r.fecha); const hd = dd !== dia ? `<h3>${dd}</h3>` : ''; dia = dd;
-      return hd + `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(TIPOS[r.tipo].n)} · ${fHora(r.fecha)}${r.autor ? ' · ' + esc(r.autor) : ''}${r.fotos.length ? ' · ' + r.fotos.length + ' foto' + (r.fotos.length > 1 ? 's' : '') : ''}${r.lat == null ? ' · sin GPS' : ''}</small><small>${esc(resumenTxt(r))}</small></span></button>`; }).join('') : `<div class="empty">${rs.length ? 'Nada coincide con el filtro.' : 'Todavía no hay registros. Toca el botón + para crear el primero.'}</div>`}</div>`;
+      return hd + `<button class="it" style="width:100%;text-align:left" onclick="abrirRegistro('${r.id}')"><span class="dot" style="background:${colorTipo(r.tipo)}"></span><span class="tx"><b>${esc(r.codigo)}</b> ${resumenTag(r)}<small>${esc(tipoN(r.tipo))} · ${fHora(r.fecha)}${r.autor ? ' · ' + esc(r.autor) : ''}${r.fotos.length ? ' · ' + r.fotos.length + ' foto' + (r.fotos.length > 1 ? 's' : '') : ''}${r.lat == null ? ' · sin GPS' : ''}</small><small>${esc(resumenTxt(r))}</small></span></button>`; }).join('') : `<div class="empty">${rs.length ? 'Nada coincide con el filtro.' : 'Todavía no hay registros. Toca el botón + para crear el primero.'}</div>`}</div>`;
   $('#fTipo').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; FILT.tipo = b.dataset.t; vistaRegistros(); };
   $('#fQ').oninput = e => { FILT.q = e.target.value; clearTimeout(vistaRegistros.h); vistaRegistros.h = setTimeout(async () => { await vistaRegistros(); const i = $('#fQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300); };
 }
@@ -1450,13 +1462,14 @@ function resumenTxt(r) {
     case 'hallazgo': return [(d.material || []).join(', '), d.cantidad != null ? d.cantidad + ' u.' : '', d.contexto, d.bolsa ? 'Bolsa ' + d.bolsa : ''].filter(Boolean).join(' · ');
     case 'monitoreo': return [d.frente, (d.actividad || []).join(', '), d.horas != null ? nf(d.horas, 1) + ' h' : ''].filter(Boolean).join(' · ');
     case 'ambiental': return [d.ficha, d.obs].filter(Boolean).join(' · ');
-    default: return [d.titulo, d.obs].filter(Boolean).join(' · ');
+    case 'punto': return [d.titulo, d.obs].filter(Boolean).join(' · ');
+    default: return (TIPOS[r.tipo]?.campos || []).map(c => { const v = d[c.k]; return v == null || v === '' ? '' : Array.isArray(v) ? v.join(', ') : c.t === 'num' ? String(+v).replace('.', ',') + (c.u ? ' ' + c.u : '') : c.t === 'date' ? fFecha(new Date(v + 'T12:00')) : String(v); }).filter(Boolean).join(' · ');
   }
 }
 
 /* ================= informes ================= */
 let INF = {per: 'mes', desde: '', hasta: '', clase: 'Monitoreo arqueológico', tipos: ['pozo', 'hallazgo', 'monitoreo', 'punto'], mapa: true, fotos: true, estrat: true};
-const CLASES = {'Monitoreo arqueológico': ['monitoreo', 'hallazgo', 'punto'], 'Prospección arqueológica': ['pozo', 'hallazgo', 'punto'], 'Seguimiento ambiental': ['ambiental', 'punto'], 'General': Object.keys(TIPOS)};
+const CLASES = {'Monitoreo arqueológico': ['monitoreo', 'hallazgo', 'punto'], 'Prospección arqueológica': ['pozo', 'hallazgo', 'punto'], 'Seguimiento ambiental': ['ambiental', 'punto'], get 'General'() { return Object.keys(TIPOS); }};
 function rangoInf() {
   const n = new Date(), d0 = new Date(n.getFullYear(), n.getMonth(), n.getDate());
   if (INF.per === 'hoy') return [d0.getTime(), d0.getTime() + 864e5];
@@ -1591,6 +1604,7 @@ async function informeWord() {
   if (mo.length) fr.push(`Se realizaron ${mo.length} jornadas de monitoreo arqueológico, para un total de ${nf(mo.reduce((s, r) => s + (+r.d.horas || 0), 0), 1)} horas, con ${mo.filter(r => r.d.hallazgo === 'Sí').length} jornadas con hallazgo.`);
   if (am.length) { const ap = am.filter(r => r.d.estado && r.d.estado !== 'No aplica'), c = ap.filter(r => r.d.estado === 'Cumple').length; fr.push(`Se efectuaron ${am.length} verificaciones ambientales; el cumplimiento fue de ${ap.length ? nf(c / ap.length * 100, 0) : '—'} % (${c} de ${ap.length} aplicables). Quedan ${am.filter(r => r.d.seguimiento === 'Abierta' || (r.d.estado && !['Cumple', 'No aplica'].includes(r.d.estado) && r.d.seguimiento !== 'Cerrada')).length} no conformidades abiertas.`); }
   if (pu.length) fr.push(`Se tomaron ${pu.length} registros generales de campo.`);
+  Object.entries(TIPOS).filter(([k, t]) => t.extra && por(k).length).forEach(([k, t]) => fr.push(`${t.n}: ${por(k).length} registro${por(k).length > 1 ? 's' : ''}.`));
   fr.push(`Total: ${rs.length} registros y ${rs.reduce((s, r) => s + r.fotos.length, 0)} fotografías${autores.length ? `, levantados por ${autores.join(', ')}` : ''}.`);
   fr.forEach(t => D.add(D.p(t, {jc: 'both'})));
   D.add(D.tabla(['Tipo de registro', 'Cantidad'], Object.entries(TIPOS).filter(([k]) => por(k).length).map(([k, t]) => [t.n, String(por(k).length)]), [3, 1]));
@@ -1608,11 +1622,13 @@ async function informeWord() {
     const fichas = [...new Set(am.map(r => r.d.ficha))]; D.add(D.tabla(['Ficha / programa', 'Verificaciones', 'Cumple', 'Parcial', 'No cumple', '% cumplimiento'], fichas.map(f => { const x = am.filter(r => r.d.ficha === f), ap = x.filter(r => r.d.estado !== 'No aplica'), c = ap.filter(r => r.d.estado === 'Cumple').length; return [f || '', String(x.length), String(c), String(ap.filter(r => r.d.estado === 'Cumple parcial').length), String(ap.filter(r => r.d.estado === 'No cumple').length), ap.length ? nf(c / ap.length * 100, 0) + ' %' : '—']; }), [2.4, 1, .8, .8, .9, 1.1]));
     D.add(D.tabla(['Código', 'Fecha', 'Ficha', 'Estado', 'Observación', 'Acción correctiva', 'Compromiso', 'Seguimiento'], am.map(r => [r.codigo, fFecha(r.fecha), r.d.ficha || '', r.d.estado || '', r.d.obs || '', r.d.accion || '', r.d.compromiso ? fFecha(new Date(r.d.compromiso + 'T12:00')) : '', r.d.seguimiento || '']), [.9, 1, 1.3, 1, 2, 1.8, 1, 1])); }
   if (pu.length) { S('Registros generales'); D.add(D.tabla(['Código', 'Fecha', eE, eN, 'Título', 'Descripción'], pu.map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, r.d.titulo || '', r.d.obs || '']; }), [1, 1, 1.4, 1.4, 1.6, 3])); }
+  Object.entries(TIPOS).filter(([k, t]) => t.extra && por(k).length).forEach(([k, t]) => { S(t.n); const cs = (t.campos || []).slice(0, 7);
+    D.add(D.tabla(['Código', 'Fecha', eE, eN, ...cs.map(c => c.l + (c.u ? ` (${c.u})` : ''))], por(k).map(r => { const [x, y] = coordTxt(r); return [r.codigo, fFecha(r.fecha), x, y, ...cs.map(c => { const v = r.d[c.k]; return v == null ? '' : Array.isArray(v) ? v.join(', ') : c.t === 'num' ? String(+v).replace('.', ',') : c.t === 'date' ? fFecha(new Date(v + 'T12:00')) : String(v); })]; }), [1, 1, 1.3, 1.3, ...cs.map(c => c.t === 'text' ? 2 : 1.1)])); });
   // fotos
   if (INF.fotos) { const fl = []; for (const r of rs) for (const id of r.fotos) { const p = await DB.get('photos', id); if (p) fl.push([r, p]); }
     if (fl.length) { D.h1(`${sec++}. Registro fotográfico`); const filas = [];
       for (let i = 0; i < fl.length; i += 2) { const row = []; for (const [r, p] of fl.slice(i, i + 2)) { const w = 8.2, h = Math.min(8.2, w * p.h / p.w), ww = h * p.w / p.h, [x, y] = coordTxt(r), n = fl.indexOf(fl.find(z => z[1] === p)) + 1;
-          row.push(D.p(D.img(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', ww, h), {jc: 'center', af: 40}) + D.p([D.run(`Foto ${n}. `, {b: 1, sz: 16}), D.run((p.desc ? `${r.codigo}. ${p.desc}` : `${r.codigo} – ${TIPOS[r.tipo].n}. ${resumenTxt(r)}`).slice(0, 400), {sz: 16})], {jc: 'center', af: 20}) + D.p(D.run(`${fFecha(p.fecha)} ${fHora(p.fecha)}${x ? ` · ${CRS[PROY.crs].geo ? '' : 'E '}${x} ${CRS[PROY.crs].geo ? '' : 'N '}${y}` : ''}`, {sz: 15, c: '666666'}), {jc: 'center', af: 60})); }
+          row.push(D.p(D.img(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', ww, h), {jc: 'center', af: 40}) + D.p([D.run(`Foto ${n}. `, {b: 1, sz: 16}), D.run((p.desc ? `${r.codigo}. ${p.desc}` : `${r.codigo} – ${tipoN(r.tipo)}. ${resumenTxt(r)}`).slice(0, 400), {sz: 16})], {jc: 'center', af: 20}) + D.p(D.run(`${fFecha(p.fecha)} ${fHora(p.fecha)}${x ? ` · ${CRS[PROY.crs].geo ? '' : 'E '}${x} ${CRS[PROY.crs].geo ? '' : 'N '}${y}` : ''}`, {sz: 15, c: '666666'}), {jc: 'center', af: 60})); }
         if (row.length < 2) row.push(D.p('')); filas.push(row); }
       D.add(D.tabla(null, filas, [1, 1])); } }
   D.h1(`${sec++}. Conclusiones y recomendaciones`);
@@ -1647,7 +1663,8 @@ async function exportarExcel() {
     monitoreo: [['Frente / abscisa', 'Actividad', 'Maquinaria', 'Horas', 'Hallazgo', 'Observaciones'], r => [r.d.frente, (r.d.actividad || []).join(', '), (r.d.maquinaria || []).join(', '), r.d.horas, r.d.hallazgo, r.d.obs]],
     ambiental: [['Ficha PMA', 'Cumplimiento', 'Observación', 'Acción correctiva', 'Compromiso', 'Seguimiento'], r => [r.d.ficha, r.d.estado, r.d.obs, r.d.accion, r.d.compromiso, r.d.seguimiento]],
     punto: [['Título', 'Descripción'], r => [r.d.titulo, r.d.obs]]};
-  for (const [t, [cab, fn]] of Object.entries(def)) if (por(t).length) hojas.push({nombre: TIPOS[t].n.replace('/', '-'), filas: [[...comun, ...cab], ...por(t).map(r => [...base(r), ...fn(r)])]});
+  Object.entries(TIPOS).filter(([k, t]) => t.extra).forEach(([k, t]) => def[k] = [(t.campos || []).map(c => c.l + (c.u ? ` (${c.u})` : '')), r => (t.campos || []).map(c => { const v = r.d[c.k]; return Array.isArray(v) ? v.join(', ') : v; })]);
+  for (const [t, [cab, fn]] of Object.entries(def)) if (por(t).length) hojas.push({nombre: tipoN(t).replace(/[\/\\?*\[\]:]/g, '-'), filas: [[...comun, ...cab], ...por(t).map(r => [...base(r), ...fn(r)])]});
   const nv = []; por('pozo').forEach(r => (r.d.niveles || []).forEach((n, i) => nv.push([r.codigo, i + 1, n.desde, n.hasta, n.color, n.textura, (n.materiales || []).join(', '), n.cantidad])));
   if (nv.length) hojas.push({nombre: 'Estratigrafía', filas: [['Pozo', 'Nivel', 'Desde (cm)', 'Hasta (cm)', 'Color', 'Textura', 'Material', 'Cantidad'], ...nv]});
   if (!hojas.length) return toast('No hay registros en ese periodo');
@@ -1666,11 +1683,14 @@ async function exportarPaquete(todo) {
   const rs = (await DB.all('records')).filter(r => r.proj === PROY.id), fotos = [];
   for (const r of rs) for (const id of r.fotos) { const p = await DB.get('photos', id); if (p) fotos.push({id, rec: p.rec, w: p.w, h: p.h, fecha: p.fecha, desc: p.desc || '', b64: await b64(p.blob)}); }
   const capas = todo ? (await DB.all('layers')).filter(l => l.proj === PROY.id) : [];
-  const o = {app: 'terracampo', v: 1, de: CFG.usuario || '', fecha: Date.now(), proyecto: PROY, registros: rs, fotos, capas};
+  const tipos = {}; new Set(rs.map(r => r.tipo)).forEach(t => { if (CFG.tiposExtra[t]) tipos[t] = CFG.tiposExtra[t]; });
+  const o = {app: 'terracampo', v: 1, de: CFG.usuario || '', fecha: Date.now(), proyecto: PROY, registros: rs, fotos, capas, tipos};
   descargar(new Blob([JSON.stringify(o)], {type: 'application/json'}), nomArch((todo ? 'copia completa ' : 'registros ') + (CFG.usuario || '') + ' ' + isoDia(Date.now())) + '.tcampo');
 }
 async function importarPaquete(o) {
   if (o.app !== 'terracampo') throw new Error('No es un archivo de TerraCampo');
+  let nt = 0; for (const [k, t] of Object.entries(o.tipos || {})) { const cur = CFG.tiposExtra[k]; if (!cur || (t.mod || 0) > (cur.mod || 0)) { CFG.tiposExtra[k] = t; if (!CFG.colores[k]) CFG.colores[k] = t.color; nt++; } }
+  if (nt) { await guardarCfg(); registrarTipos(); }
   let p = PROYS.find(x => x.id === o.proyecto.id);
   if (!p) { p = Object.assign({}, o.proyecto); PROYS.push(p); await guardarProys(); }
   let nN = 0, nA = 0;
@@ -1678,7 +1698,7 @@ async function importarPaquete(o) {
   for (const f of o.fotos) if (!(await DB.get('photos', f.id))) { const bin = atob(f.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); await DB.put('photos', {id: f.id, rec: f.rec, w: f.w, h: f.h, fecha: f.fecha, desc: f.desc || '', blob: new Blob([u], {type: 'image/jpeg'})}); }
   for (const l of (o.capas || [])) if (!(await DB.get('layers', l.id))) await DB.put('layers', l);
   if (PROY.id !== p.id) { PROY = p; await DB.put('kv', p.id, 'proy'); }
-  await refrescar(); toast(`Recibido${o.de ? ' de ' + o.de : ''}: ${nN} registros nuevos${nA ? ', ' + nA + ' actualizados' : ''}`, 4500);
+  await refrescar(); const nc = (o.capas || []).length; toast(`Proyecto ${p.nombre}${o.de ? ' (de ' + o.de + ')' : ''}: ${nN} registros nuevos${nA ? ', ' + nA + ' actualizados' : ''}${nc ? ' · ' + nc + ' capa' + (nc > 1 ? 's' : '') : ''}`, 4500);
 }
 
 /* ================= proyectos ================= */
@@ -1719,6 +1739,7 @@ const MENU_AJ = [
   ['panelProyectos', 'Mis proyectos', 'Abrir, crear, editar o borrar proyectos'],
   ['ajUsuario', 'Mi nombre', 'Quién firma los registros en este celular'],
   ['ajEmpresa', 'Empresa e informes', 'Logo, empresa y profesional responsable'],
+  ['ajTipos', 'Tipos de registro', 'Crear registros propios (trinchos, etc.) con sus campos y color'],
   ['ajApariencia', 'Apariencia y colores', 'Tema, colores de la app y de cada tipo de registro'],
   ['ajListas', 'Listas de opciones', 'Materiales, texturas, actividades, maquinaria y fichas del PMA'],
   ['ajFotos', 'Fotos', 'Estampar fecha y coordenadas en las fotos'],
@@ -1759,6 +1780,60 @@ function ajEmpresa() {
   if ($('#eQuitar')) $('#eQuitar').onclick = async () => { CFG.logo = null; await guardarCfg(); aplicarTema(); ajEmpresa(); };
   $('#eOk').onclick = async () => { Object.assign(CFG, {empresa: $('#eEmp').value.trim(), responsable: $('#eRes').value.trim(), cargo: $('#eCar').value.trim()}); await guardarCfg(); aplicarTema(); cerrarSheet(); vistaAjustes(); toast('Guardado'); };
 }
+/* ================= tipos de registro propios ================= */
+async function ajTipos() {
+  const rs = await DB.all('records'), n = k => rs.filter(r => r.tipo === k).length;
+  abrirSheet(hdr('Tipos de registro') + `<p class="muted" style="margin-top:0">Los tipos propios aparecen en el botón + junto a los demás, con su color en el mapa, la lista, los informes y el Excel.</p>
+    <div class="list">${Object.entries(TIPOS).map(([k, t]) => `<div class="it"><span class="dot" style="background:${colorTipo(k)}"></span><span class="tx"><b>${esc(t.n)}</b><small>${t.extra ? (t.campos || []).length + ' campos · código ' + esc(t.pre) + '-001' : 'Incluido en la app'} · ${n(k)} registros</small></span>${t.extra ? `<button class="btn sm ghost" data-ed="${k}" style="flex:none">Editar</button>` : ''}</div>`).join('')}</div>
+    <button class="btn alt" style="width:100%" onclick="editorTipo()">+ Nuevo tipo de registro</button>`);
+  $('#sheetIn').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => editorTipo(b.dataset.ed));
+}
+let TE = null;
+function editorTipo(k) {
+  TE = k ? structuredClone(CFG.tiposExtra[k]) : {n: '', pre: '', color: LCOL[Object.keys(CFG.tiposExtra).length % LCOL.length], desc: '', campos: [{k: 'c' + uid(), l: 'Observaciones', t: 'text'}]};
+  TE._k = k || null; pintarEditorTipo();
+}
+function pintarEditorTipo() {
+  const y = $('#sheet').classList.contains('on') ? $('#sheetIn').scrollTop : 0;
+  abrirSheet(`<div class="hd"><button class="x2" onclick="ajTipos()" aria-label="Volver">‹</button><h2>${TE._k ? 'Editar tipo' : 'Nuevo tipo de registro'}</h2></div>
+    <div class="card"><span class="lbl" style="margin-top:0">Nombre</span><input class="f" id="tN" value="${esc(TE.n)}" placeholder="Ej.: Trincho">
+      <div class="row"><div><span class="lbl">Prefijo del código</span><input class="f" id="tP" value="${esc(TE.pre)}" placeholder="Ej.: T" maxlength="6"></div><div style="flex:none"><span class="lbl">Color</span><input type="color" id="tC" value="${TE.color}" style="width:64px;height:46px;border:0;background:none"></div></div>
+      <span class="lbl">Descripción corta (opcional)</span><input class="f" id="tD" value="${esc(TE.desc || '')}" placeholder="Ej.: Obra de control de erosión en madera"></div>
+    <h3>Campos del formulario</h3><p class="muted" style="margin-top:-4px">La fecha, la ubicación GPS, quién registra y las fotos ya vienen siempre; aquí agregas lo propio de este registro.</p>
+    <div id="tCampos">${TE.campos.map((c, i) => `<div class="card" data-i="${i}">
+      <div class="row"><b style="flex:none">Campo ${i + 1}</b><span></span><button class="btn sm ghost" data-m="-1" style="flex:none" aria-label="Subir">↑</button><button class="btn sm ghost" data-m="1" style="flex:none" aria-label="Bajar">↓</button><button class="btn sm bad" data-x="1" style="flex:none" aria-label="Quitar campo">×</button></div>
+      <span class="lbl">Nombre del campo</span><input class="f" data-f="l" value="${esc(c.l)}" placeholder="Ej.: Longitud">
+      <span class="lbl">Tipo de dato</span><select class="f" data-f="t">${Object.entries(NOMTC).map(([v, n]) => `<option value="${v}" ${c.t === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      ${c.t === 'num' ? `<span class="lbl">Unidad (opcional)</span><input class="f" data-f="u" value="${esc(c.u || '')}" placeholder="Ej.: m, cm, unidades">` : ''}
+      ${c.t === 'chips' || c.t === 'multi' ? `<span class="lbl">Opciones (toca una para quitarla)</span><div class="chips" data-o="1">${(c.o || []).map((o, j) => `<button class="chip" data-j="${j}">${esc(o)} ✕</button>`).join('')}<button class="chip add" data-add="1">+ Agregar opción</button></div>` : ''}
+    </div>`).join('')}</div>
+    <button class="btn ghost" style="width:100%" id="tAdd">+ Agregar campo</button>
+    <div class="bar" style="margin-top:14px"><button class="btn" id="tOk" style="flex:1">Guardar tipo</button>${TE._k ? '<button class="btn bad" id="tDel">Borrar</button>' : ''}</div>`);
+  $('#sheetIn').scrollTop = y;
+  const leer = () => { TE.n = $('#tN').value.trim(); TE.pre = $('#tP').value.trim().toUpperCase(); TE.color = $('#tC').value; TE.desc = $('#tD').value.trim();
+    document.querySelectorAll('#tCampos [data-i]').forEach(cd => { const c = TE.campos[+cd.dataset.i]; cd.querySelectorAll('[data-f]').forEach(i => c[i.dataset.f] = i.value.trim ? i.value.trim() : i.value); }); };
+  $('#tCampos').onchange = e => { if (e.target.dataset.f === 't') { leer(); pintarEditorTipo(); } };
+  $('#tCampos').onclick = async e => { const cd = e.target.closest('[data-i]'); if (!cd) return; const i = +cd.dataset.i, c = TE.campos[i], b = e.target.closest('button'); if (!b) return; leer();
+    if (b.dataset.x) TE.campos.splice(i, 1);
+    else if (b.dataset.m) { const j = i + +b.dataset.m; if (j < 0 || j >= TE.campos.length) return; [TE.campos[i], TE.campos[j]] = [TE.campos[j], TE.campos[i]]; }
+    else if (b.dataset.add) { const v = await pedirTexto('Nueva opción'); if (!v) return; c.o = [...(c.o || []), v]; }
+    else if (b.dataset.j != null) c.o.splice(+b.dataset.j, 1);
+    else return;
+    pintarEditorTipo(); };
+  $('#tAdd').onclick = () => { leer(); TE.campos.push({k: 'c' + uid(), l: '', t: 'line'}); pintarEditorTipo(); setTimeout(() => { const l = [...document.querySelectorAll('#tCampos [data-f=l]')].pop(); l?.focus(); l?.scrollIntoView({block: 'center'}); }, 50); };
+  $('#tOk').onclick = async () => { leer();
+    if (!TE.n) return toast('Ponle un nombre al tipo de registro');
+    if (TE.campos.some(c => !c.l)) return toast('Ponle nombre a todos los campos o quita los vacíos');
+    if ((TE.campos.some(c => (c.t === 'chips' || c.t === 'multi') && !(c.o || []).length))) return toast('Los campos de opciones necesitan al menos una opción');
+    const k = TE._k || 'x' + uid(); if (!TE.pre) TE.pre = TE.n.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, '').slice(0, 2).toUpperCase() || 'X';
+    const t = {n: TE.n, pre: TE.pre, color: TE.color, desc: TE.desc, campos: TE.campos.map(c => { const o = {k: c.k, l: c.l, t: c.t}; if (c.t === 'num' && c.u) o.u = c.u; if (c.t === 'chips' || c.t === 'multi') o.o = c.o || []; return o; }), mod: Date.now()};
+    CFG.tiposExtra[k] = t; CFG.colores[k] = t.color; await guardarCfg(); registrarTipos(); await pintarRegistros();
+    toast(`"${t.n}" guardado: ya aparece en el botón +`); ajTipos(); };
+  if ($('#tDel')) $('#tDel').onclick = async () => { const nr = (await DB.all('records')).filter(r => r.tipo === TE._k).length;
+    if (nr) return toast(`No se puede borrar: hay ${nr} registros de este tipo. Bórralos primero.`, 4000);
+    if (!(await confirmar(`¿Borrar el tipo "${TE.n}"?`, 'Borrar'))) return pintarEditorTipo();
+    delete CFG.tiposExtra[TE._k]; delete CFG.colores[TE._k]; await guardarCfg(); registrarTipos(); ajTipos(); toast('Tipo borrado'); };
+}
 const PALETAS = [['Tierra', '#8C4A2F', '#2F6B4F'], ['Bosque', '#2F5D3A', '#B7791F'], ['Río', '#1F5F8B', '#2A9D8F'], ['Arcilla', '#A0522D', '#5B6C8F'], ['Noche', '#3D3A64', '#C2185B'], ['Grafito', '#37474F', '#E07A1F']];
 function ajApariencia() {
   abrirSheet(hdr('Apariencia y colores') + `<div class="card"><b>Tema</b><div class="chips" id="aTema" style="margin-top:8px">${[['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].map(([k, t]) => `<button class="chip ${CFG.tema === k ? 'on' : ''}" data-k="${k}">${t}</button>`).join('')}</div></div>
@@ -1771,8 +1846,8 @@ function ajApariencia() {
   $('#aTema').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; CFG.tema = b.dataset.k; $('#aTema').querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); vivo(); };
   $('#aPal').onclick = e => { const b = e.target.closest('.chip'); if (!b) return; const [, a, c] = PALETAS[+b.dataset.i]; CFG.pri = a; CFG.acc = c; $('#aPri').value = a; $('#aAcc').value = c; vivo(); };
   $('#aPri').oninput = e => { CFG.pri = e.target.value; vivo(); }; $('#aAcc').oninput = e => { CFG.acc = e.target.value; vivo(); };
-  $('#sheetIn').querySelectorAll('[data-t]').forEach(i => i.oninput = () => { CFG.colores[i.dataset.t] = i.value; vivo(); });
-  $('#aRest').onclick = async () => { Object.assign(CFG, {pri: CFG0.pri, acc: CFG0.acc, tema: 'auto', colores: structuredClone(CFG0.colores)}); await vivo(); ajApariencia(); };
+  $('#sheetIn').querySelectorAll('[data-t]').forEach(i => i.oninput = () => { CFG.colores[i.dataset.t] = i.value; if (CFG.tiposExtra[i.dataset.t]) { CFG.tiposExtra[i.dataset.t].color = i.value; registrarTipos(); } vivo(); });
+  $('#aRest').onclick = async () => { Object.assign(CFG, {pri: CFG0.pri, acc: CFG0.acc, tema: 'auto', colores: Object.assign(structuredClone(CFG0.colores), Object.fromEntries(Object.entries(CFG.tiposExtra).map(([k, t]) => [k, t.color])))}); await vivo(); ajApariencia(); };
 }
 const NOM_LISTAS = {materiales: 'Materiales arqueológicos', texturas: 'Texturas de suelo', actividades: 'Actividades de obra', maquinaria: 'Maquinaria', fichas: 'Fichas / programas del PMA', contextos: 'Contextos de hallazgo', dimensiones: 'Dimensiones de pozo'};
 function ajListas() {
@@ -1839,7 +1914,7 @@ async function iniciar() {
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
   setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '1.7 · 5-dic-2026';
+const VERSION_APP = '1.9 · 6-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});
