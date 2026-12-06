@@ -1028,6 +1028,8 @@ async function zipLeer(buf) {
 const LCOL = ['#E67E22', '#F1C40F', '#E84393', '#00B894', '#0984E3', '#D63031', '#6C5CE7', '#FDCB6E'];
 function feat(type, coordinates, props) { return {type: 'Feature', geometry: {type, coordinates}, properties: props || {}}; }
 function kmlColor(c) { if (!c || c.length < 8) return null; return '#' + c.slice(6, 8) + c.slice(4, 6) + c.slice(2, 4); }
+const KML_DROP = new Set(['FID', 'Handle', 'SymbolID', 'AltMode', 'Base', 'FolderPath', 'Snippet', 'PopupInfo', 'HasLabel', 'LabelID', 'Entity', 'Name', 'Shape_Leng', 'Shape_Area', 'DrawOrder', 'Clamped', 'Extrude', 'Tessellate', 'Visibility', 'OBJECTID']);
+const KML_GEN = new Set(['LWPolyline', 'Insert', 'Line', 'Placemark', 'Circle', '2DPolyline', 'Polyline', 'Arc', 'Spline', '']);
 function leerKml(txt) {
   const x = new DOMParser().parseFromString(txt, 'application/xml'), fs = [];
   const styles = {}; x.querySelectorAll('Style[id]').forEach(s => { const c = s.querySelector('PolyStyle color') || s.querySelector('LineStyle color'); if (c) styles['#' + s.getAttribute('id')] = kmlColor(c.textContent.trim()); });
@@ -1035,7 +1037,13 @@ function leerKml(txt) {
   const coords = el => el.textContent.trim().split(/\s+/).map(t => t.split(',').map(Number)).filter(c => c.length >= 2 && !isNaN(c[0])).map(c => [c[0], c[1]]);
   x.querySelectorAll('Placemark').forEach(pm => {
     const props = {nombre: pm.querySelector(':scope > name')?.textContent.trim() || ''};
-    const d = pm.querySelector(':scope > description'); if (d) props.descripcion = d.textContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+    const d = pm.querySelector(':scope > description');
+    if (d) { const t = d.textContent;
+      if (/<t[dr][\s>]/i.test(t)) { // tabla de atributos (exportada de ArcGIS / Civil 3D)
+        new DOMParser().parseFromString(t, 'text/html').querySelectorAll('tr').forEach(tr => { const td = tr.querySelectorAll('td'); if (td.length !== 2) return; const k = td[0].textContent.trim(), v = td[1].textContent.trim();
+          if (k && v && v !== '<Null>' && !KML_DROP.has(k)) props[k] = v; }); }
+      else props.descripcion = t.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300); }
+    if (KML_GEN.has(props.nombre)) props.nombre = props.Layer || props.Abscisa || props.id_indv || props.nombre;
     pm.querySelectorAll('ExtendedData Data').forEach(dd => props[dd.getAttribute('name')] = dd.querySelector('value')?.textContent || '');
     pm.querySelectorAll('ExtendedData SimpleData').forEach(dd => props[dd.getAttribute('name')] = dd.textContent);
     const su = pm.querySelector('styleUrl'); const ic = pm.querySelector('Style PolyStyle color, Style LineStyle color');
@@ -1760,7 +1768,7 @@ function etiquetasUni() { if (!UNIL) return; const z = MAP.getZoom(); document.q
 async function crearUnidades(capaId) {
   const l = await DB.get('layers', capaId), pols = l.fc.features.filter(f => f.geometry.type === 'Polygon' || (f.geometry.type === 'LineString' && f.geometry.coordinates.length > 3 && dist(f.geometry.coordinates[0][1], f.geometry.coordinates[0][0], ...f.geometry.coordinates.at(-1).slice().reverse()) < 0.5));
   if (!pols.length) return toast('Esta capa no tiene polígonos cerrados');
-  const campo = ['Layer', 'capa_dxf', 'nombre'].find(k => pols.some(f => f.properties[k]));
+  const campo = ['Layer', 'capa_dxf', 'nombre'].find(k => pols.some(f => f.properties[k] && !KML_GEN.has(f.properties[k]))) || 'nombre';
   const grupos = {}; pols.forEach(f => { const v = f.properties[campo] || '(sin nombre)'; (grupos[v] = grupos[v] || []).push(f); });
   const ringDe = f => f.geometry.type === 'Polygon' ? f.geometry.coordinates[0] : f.geometry.coordinates;
   const medArea = fs => { const a = fs.map(f => areaPol(ringDe(f))).sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
@@ -2069,7 +2077,7 @@ async function iniciar() {
   if (!CFG.usuario) setTimeout(() => ajUsuario(), 600);
   setTimeout(limpiarFotos, 3000);
 }
-const VERSION_APP = '2.0 · 6-dic-2026';
+const VERSION_APP = '2.1 · 6-dic-2026';
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const habia = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => {});

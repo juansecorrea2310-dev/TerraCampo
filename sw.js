@@ -1,5 +1,5 @@
 // TerraCampo – funciona sin internet. Cambia VERSION cada vez que subas una versión nueva.
-const VERSION = 'terracampo-2.0', TESELAS = 'terracampo-teselas';
+const VERSION = 'terracampo-2.1', TESELAS = 'terracampo-teselas';
 const ARCHIVOS = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => /^terracampo-\d/.test(k) && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
